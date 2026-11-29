@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Prédiction temps réel{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Prédiction temps réel d'un flux</h1>
+  <p>Saisissez (ou chargez un exemple réel du jeu de test) les 39 features d'un flux : la prédiction se met à jour instantanément à chaque modification.
+    Le résultat combine le détecteur binaire, le classifieur de catégorie, une explication SHAP locale, le cluster K-Means et le score d'anomalie Isolation Forest.</p></div></div>
+
+<div class="filters">
+  <div class="field" style="min-width:420px"><label>Exemples réels (jeu de test)</label><div class="chips" id="presets"></div></div>
+  <div class="field"><label>Modèle binaire</label><select id="model"></select></div>
+  <div class="field"><label>Profil</label><div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable</button></div></div>
+  <div class="field"><label>Seuil d'alerte : <b id="thr_v">0,50</b></label><input type="range" id="thr" min="0.05" max="0.95" step="0.01" value="0.5"></div>
+</div>
+
+<div class="grid" style="grid-template-columns: minmax(0,1.35fr) minmax(0,1fr)">
+  <div class="card">
+    <div class="card-head"><h2>Features du flux</h2><span class="hint" id="true_lab"></span></div>
+    <div class="form-groups" id="form"></div>
+  </div>
+  <div>
+    <div id="verdict" class="verdict"><div class="icon">…</div><div><div class="title">En attente</div></div></div>
+    <div class="card section">
+      <div class="card-head"><h2>Probabilités par catégorie</h2><span class="hint" id="latency"></span></div>
+      <div id="c_multi" class="chart short"></div>
+    </div>
+    <div class="card section">
+      <div class="card-head"><h2>Pourquoi ? (SHAP local, XGBoost)</h2><span class="hint">contribution en log-odds</span></div>
+      <div id="c_shap" class="chart short"></div>
+      <div id="explain_text" class="callout"></div>
+    </div>
+    <div class="card section">
+      <div class="card-head"><h2>Vue non supervisée</h2></div>
+      <div id="unsup"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const GROUPS = {
+    'Base (Argus)': ['proto', 'state', 'service', 'dur', 'sbytes', 'dbytes', 'sttl', 'dttl', 'sloss', 'dloss', 'sload', 'dload', 'spkts', 'dpkts'],
+    'Contenu': ['swin', 'dwin', 'smeansz', 'dmeansz', 'trans_depth', 'res_bdy_len'],
+    'Temps': ['sjit', 'djit', 'sintpkt', 'dintpkt', 'tcprtt', 'synack', 'ackdat'],
+    'Additionnelles': ['is_sm_ips_ports', 'ct_state_ttl', 'ct_flw_http_mthd', 'is_ftp_login', 'ct_ftp_cmd', 'ct_srv_src', 'ct_srv_dst', 'ct_dst_ltm', 'ct_src_ltm', 'ct_src_dport_ltm', 'ct_dst_sport_ltm', 'ct_dst_src_ltm'],
+  };
+  const [opt, presets] = await Promise.all([NIDS.get('/api/eda/options'), NIDS.get('/api/presets')]);
+  const catOpts = { proto: opt.proto, service: opt.service, state: opt.state };
+  $('form').innerHTML = Object.entries(GROUPS).map(([g, fs]) => `<div class="fgroup"><h3>${g}</h3>` + fs.map((f) => {
+    const input = catOpts[f] ? `<select id="f_${f}">${catOpts[f].map((v) => `<option>${v}</option>`).join('')}</select>` : `<input type="number" step="any" id="f_${f}" value="0">`;
+    return `<div class="frow" title="${NIDS.esc(opt.descriptions[f] || '')}"><label for="f_${f}">${f}</label>${input}</div>`;
+  }).join('') + '</div>').join('');
+  let profile = 'full';
+  const names = Object.keys(presets);
+  $('presets').innerHTML = names.map((n, i) => `<span class="chip ${i === 0 ? 'on' : ''}" data-n="${n}">${n}</span>`).join('');
+  $('presets').querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { $('presets').querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); c.classList.add('on'); load(c.dataset.n); }));
+  async function loadModels() {
+    const ms = await NIDS.get(`/api/models/list?task=binary&profile=${profile}`);
+    const info = await NIDS.get('/api/model-info');
+    const best = info.best[profile].binary;
+    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' ★' : ''}</option>`).join('');
+  }
+  await loadModels();
+  function load(name) {
+    const p = presets[name];
+    Object.entries(p).forEach(([k, v]) => { const el = $('f_' + k); if (!el) return; if (el.tagName === 'SELECT' && ![...el.options].some((o) => o.value === v)) el.insertAdjacentHTML('beforeend', `<option>${v}</option>`); el.value = v; });
+    $('true_lab').innerHTML = `Vraie catégorie de l'exemple : <span class="badge ${p._true === 'Normal' ? 'normal' : 'attack'}">${p._true}</span>`;
+    predict();
+  }
+  $('form').addEventListener('input', () => { clearTimeout(window._t); window._t = setTimeout(predict, 200); });
+  $('model').addEventListener('change', predict);
+  $('thr').addEventListener('input', () => { $('thr_v').textContent = Number($('thr').value).toFixed(2).replace('.', ','); clearTimeout(window._t); window._t = setTimeout(predict, 150); });
+  NIDS.seg('prof_seg', async (v) => { profile = v; await loadModels(); predict(); });
+  async function predict() {
+    const features = {};
+    Object.values(GROUPS).flat().forEach((f) => { const el = $('f_' + f); features[f] = catOpts[f] ? el.value : (el.value === '' ? null : Number(el.value)); });
+    const thr = Number($('thr').value);
+    let r;
+    try { r = await NIDS.post('/api/predict', { features, model: $('model').value, profile, threshold: thr }); }
+    catch (e) { return NIDS.showError('verdict', e); }
+    const att = r.prediction === 1;
+    $('verdict').className = 'verdict ' + (att ? 'attack' : 'normal');
+    $('verdict').innerHTML = `<div class="icon">${att ? '⚠' : '✓'}</div><div style="flex:1">
+      <div class="title">${att ? 'ATTAQUE détectée' : 'Trafic normal'} ${att ? `<span class="badge attack">${r.category}</span>` : '<span class="badge normal">Normal</span>'}</div>
+      <div class="hint">P(attaque) = <b>${NIDS.pct(r.proba, 2)}</b> · seuil ${NIDS.pct(thr, 0)} · ${att ? `type d'attaque <b>${r.category}</b> (confiance ${NIDS.pct(r.category_confidence, 1)})` : `type le plus probable si attaque : ${r.attack_type} (${NIDS.pct(r.attack_type_proba, 0)})`}</div>
+      <div class="meter"><span style="width:${(100 * r.proba).toFixed(1)}%;background:${att ? NIDS.STATUS.attack : NIDS.STATUS.normal}"></span><i class="thr" style="left:${100 * thr}%"></i></div></div>`;
+    $('latency').textContent = `${r.latency_ms} ms`;
+    const mc = Object.entries(r.multiclass).sort((a, b) => b[1] - a[1]);
+    NIDS.plot('c_multi', [{ type: 'bar', orientation: 'h', y: mc.map((x) => x[0]), x: mc.map((x) => x[1]), marker: { color: mc.map(([c]) => c === 'Normal' ? NIDS.STATUS.normal : NIDS.SERIES[0]) },
+      text: mc.map((x) => NIDS.pct(x[1], 1)), textposition: 'outside', hovertemplate: '%{y} : %{x:.2%}<extra></extra>' }],
+      { yaxis: { autorange: 'reversed' }, xaxis: { range: [0, 1.15], tickformat: '.0%' }, margin: { l: 110, t: 6, b: 30 } });
+    const c = r.explanation.contributions.slice().reverse();
+    NIDS.plot('c_shap', [{ type: 'bar', orientation: 'h', y: c.map((x) => `${x.feature} = ${typeof x.value === 'number' ? NIDS.fmt(x.value, 3) : x.value}`), x: c.map((x) => x.contribution),
+      marker: { color: c.map((x) => x.contribution > 0 ? NIDS.STATUS.attack : NIDS.STATUS.normal) }, customdata: c.map((x) => x.description),
+      hovertemplate: '%{y}<br>%{customdata}<br>contribution %{x:+.3f}<extra></extra>' }], { xaxis: { title: '← vers normal · vers attaque →', zeroline: true }, margin: { l: 190, t: 6 } });
+    $('explain_text').innerHTML = r.text.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+    if (r.cluster) {
+      const p = r.cluster.profile || {};
+      $('unsup').innerHTML = `<dl class="kv"><dt>Cluster K-Means</dt><dd><b>#${r.cluster.id}</b> — catégorie dominante <b>${p.categorie_dominante ?? '?'}</b>, ${NIDS.pct(p.pct_attaque ?? 0, 0)} d'attaques, ${NIDS.fmt(p.taille)} flux d'entraînement</dd>
+        <dt>Score d'anomalie</dt><dd>${r.cluster.anomaly_score.toFixed(3)} (seuil ${r.cluster.threshold.toFixed(3)}) ${r.cluster.anomaly ? '<span class="badge attack">⚠ anomalie</span>' : '<span class="badge normal">✓ conforme au trafic normal</span>'}</dd></dl>
+        <p class="hint">Isolation Forest entraîné uniquement sur le trafic normal : il détecte les écarts sans jamais avoir vu d'attaque (détection d'attaques inconnues / zero-day).</p>`;
+    }
+  }
+  load(names[0]);
+})();
+</script>
+{% endblock %}

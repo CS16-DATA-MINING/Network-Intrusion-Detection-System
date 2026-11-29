@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Modèles & résultats{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Modèles, optimisation et résultats</h1>
+    <p>Chaque modèle est un pipeline <i>prétraitement → classifieur</i> optimisé par GridSearchCV / RandomizedSearchCV en
+      <b>validation croisée stratifiée 5-fold</b> (le préprocesseur est ré-ajusté dans chaque pli : pas de fuite). Le modèle déployé est le meilleur
+      en moyenne sur 5 plis communs à tous les modèles ; le jeu de test (20 %) ne sert qu'à l'évaluation finale.</p></div>
+  <div style="display:flex;gap:10px">
+    <div class="seg" id="task_seg"><button data-v="binary" class="on">Binaire</button><button data-v="multiclass">Multi-classe (10)</button></div>
+    <div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable (sans TTL)</button></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h2>Tableau comparatif multicritère (jeu de test)</h2><span class="hint">★ critère de sélection : moyenne sur 5 plis communs à tous les modèles · ligne surlignée = modèle déployé</span></div>
+  <div id="t_cmp"></div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>Comparaison des métriques</h2></div><div id="c_bars" class="chart tall"></div></div>
+  <div class="card"><div class="card-head"><h2>Score CV (moyenne ± écart-type) vs test</h2></div><div id="c_cv" class="chart tall"></div></div>
+</div>
+
+<div class="grid g2 section bin-only">
+  <div class="card"><div class="card-head"><h2>Courbes ROC</h2><span class="hint">cliquer la légende pour masquer/afficher</span></div><div id="c_roc" class="chart tall"></div></div>
+  <div class="card"><div class="card-head"><h2>Courbes Précision–Rappel</h2></div><div id="c_pr" class="chart tall"></div></div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>Matrice de confusion</h2><select id="cm_model"></select></div>
+    <div id="c_cm" class="chart tall"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Hyperparamètres : résultats de la recherche (CV)</h2><select id="cv_model"></select></div>
+    <div id="best_params" class="hint"></div>
+    <div id="t_cv"></div>
+  </div>
+</div>
+
+<div class="card section multi-only hidden">
+  <div class="card-head"><h2>F1 par catégorie d'attaque</h2><span class="hint">les classes DoS / Exploits / Analysis / Backdoor partagent des vecteurs quasi identiques</span></div>
+  <div id="c_pc" class="chart tall"></div>
+</div>
+
+<div class="grid g2 section bin-only">
+  <div class="card">
+    <div class="card-head"><h2>Choix du seuil de décision</h2><select id="thr_model"></select></div>
+    <div id="c_thr" class="chart"></div>
+    <p class="hint">Baisser le seuil augmente le rappel (moins d'attaques manquées) au prix de fausses alertes : arbitrage clé pour un NIDS.</p>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Courbes d'apprentissage (F1, CV 5-fold)</h2></div>
+    <div id="c_lc" class="chart"></div>
+  </div>
+</div>
+
+<div class="grid g2 section full-only">
+  <div class="card">
+    <div class="card-head"><h2>Comparaison statistique des modèles</h2><span class="badge info">Friedman + Nemenyi · Wilcoxon (Holm) · McNemar</span></div>
+    <div id="stat_text" class="callout"></div>
+    <div id="c_ranks" class="chart"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Scores par pli (plis communs, 15 000 flux)</h2></div>
+    <div id="c_folds" class="chart"></div>
+    <div id="t_wil"></div>
+  </div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Coût calculatoire</h2><span class="hint">temps d'ajustement final vs performance</span></div>
+  <div id="c_time" class="chart"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  let task = 'binary', profile = 'full', D = null;
+  const $ = (id) => document.getElementById(id);
+  const main = () => task === 'binary' ? 'f1' : 'f1_macro';
+  NIDS.seg('task_seg', (v) => { task = v; load(); });
+  NIDS.seg('prof_seg', (v) => { profile = v; load(); });
+  async function load() {
+    document.querySelectorAll('.bin-only').forEach((e) => e.classList.toggle('hidden', task !== 'binary'));
+    document.querySelectorAll('.multi-only').forEach((e) => e.classList.toggle('hidden', task !== 'multiclass'));
+    document.querySelectorAll('.full-only').forEach((e) => e.classList.toggle('hidden', profile !== 'full'));
+    try { D = await NIDS.get(`/api/models?task=${task}&profile=${profile}`); } catch (e) { return NIDS.showError('t_cmp', e); }
+    if (!D.rows.length) return NIDS.showError('t_cmp', 'Aucun modèle entraîné : lancez python -m src.train');
+    render();
+  }
+  function render() {
+    const rows = D.rows, m = main();
+    const cols = task === 'binary'
+      ? [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs ★', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
+         { key: 'accuracy', label: 'Accuracy', fmt: 4 }, { key: 'precision', label: 'Précision', fmt: 4 }, { key: 'recall', label: 'Rappel', fmt: 4 }, { key: 'f1', label: 'F1', fmt: 4 },
+         { key: 'roc_auc', label: 'ROC-AUC', fmt: 4 }, { key: 'pr_auc', label: 'PR-AUC', fmt: 4 }, { key: 'mcc', label: 'MCC', fmt: 4 }, { key: 'false_alarm_rate', label: 'FPR', fmt: 4 },
+         { key: 'n_configs', label: 'Config. testées' }, { key: 'fit_time_s', label: 'Fit (s)', fmt: 1 }]
+      : [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs ★', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
+         { key: 'accuracy', label: 'Accuracy', fmt: 4 }, { key: 'balanced_accuracy', label: 'Acc. équilibrée', fmt: 4 }, { key: 'precision_macro', label: 'Préc. macro', fmt: 4 },
+         { key: 'recall_macro', label: 'Rappel macro', fmt: 4 }, { key: 'f1_macro', label: 'F1-macro', fmt: 4 }, { key: 'f1_weighted', label: 'F1 pondéré', fmt: 4 },
+         { key: 'roc_auc_ovr', label: 'ROC-AUC OvR', fmt: 4 }, { key: 'mcc', label: 'MCC', fmt: 4 }, { key: 'n_configs', label: 'Config.' }, { key: 'fit_time_s', label: 'Fit (s)', fmt: 1 }];
+    NIDS.table('t_cmp', rows, cols, { sortKey: m, rowClass: (r) => r.key === D.best ? 'best' : '' });
+    const sorted = rows.slice().sort((a, b) => (b[m] ?? 0) - (a[m] ?? 0));
+    const names = sorted.map((r) => r.model);
+    const metr = task === 'binary' ? [['f1', 'F1'], ['recall', 'Rappel'], ['precision', 'Précision'], ['roc_auc', 'ROC-AUC']]
+                                   : [['f1_macro', 'F1-macro'], ['recall_macro', 'Rappel macro'], ['accuracy', 'Accuracy'], ['roc_auc_ovr', 'ROC-AUC OvR']];
+    NIDS.plot('c_bars', metr.map(([k, l], i) => ({ type: 'bar', name: l, y: names, x: sorted.map((r) => r[k]), orientation: 'h', marker: { color: NIDS.SERIES[i] }, hovertemplate: `%{y}<br>${l} = %{x:.4f}<extra></extra>` })),
+      { barmode: 'group', bargap: 0.2, yaxis: { autorange: 'reversed' }, xaxis: { range: [Math.max(0, Math.min(...sorted.filter((r) => r.key !== 'zero_r').map((r) => r[m])) - 0.15), 1.0] }, margin: { l: 190 } });
+    NIDS.plot('c_cv', [
+      { type: 'scatter', mode: 'markers', name: 'CV plis communs (5)', y: names, x: sorted.map((r) => r.cv_common_mean ?? r.cv_mean), error_x: { type: 'data', array: sorted.map((r) => r.cv_common_std ?? r.cv_std), color: NIDS.SERIES[0] }, marker: { color: NIDS.SERIES[0], size: 9 } },
+      { type: 'scatter', mode: 'markers', name: 'Test', y: names, x: sorted.map((r) => r[m]), marker: { color: NIDS.SERIES[1], size: 9, symbol: 'diamond' } },
+    ], { yaxis: { autorange: 'reversed' }, xaxis: { title: task === 'binary' ? 'F1' : 'F1-macro', range: [Math.max(0, Math.min(...sorted.filter((r) => r.key !== 'zero_r').map((r) => r.cv_mean)) - 0.1), 1.0] }, margin: { l: 190 } });
+    // ROC / PR
+    if (task === 'binary') {
+      const withCurves = sorted.filter((r) => D.curves[r.key] && D.curves[r.key].roc);
+      const top = withCurves.slice(0, 6).map((r) => r.key);
+      NIDS.plot('c_roc', withCurves.map((r, i) => ({ type: 'scatter', mode: 'lines', name: `${r.model} (AUC ${r.roc_auc.toFixed(4)})`, x: D.curves[r.key].roc.fpr, y: D.curves[r.key].roc.tpr,
+        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : '#898781' }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'FPR %{x:.4f}<br>TPR %{y:.4f}<extra>' + r.model + '</extra>' }))
+        .concat([{ type: 'scatter', mode: 'lines', x: [0, 1], y: [0, 1], line: { dash: 'dot', color: '#555', width: 1 }, name: 'Aléatoire', hoverinfo: 'skip' }]),
+        { xaxis: { title: 'Taux de faux positifs', range: [0, 1] }, yaxis: { title: 'Taux de vrais positifs (rappel)', range: [0, 1.01] }, legend: { orientation: 'v', x: 0.42, y: 0.05, font: { size: 11 } } });
+      NIDS.plot('c_pr', withCurves.map((r, i) => ({ type: 'scatter', mode: 'lines', name: `${r.model} (AP ${r.pr_auc.toFixed(4)})`, x: D.curves[r.key].pr.recall, y: D.curves[r.key].pr.precision,
+        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : '#898781' }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'Rappel %{x:.4f}<br>Précision %{y:.4f}<extra>' + r.model + '</extra>' })),
+        { xaxis: { title: 'Rappel', range: [0, 1] }, yaxis: { title: 'Précision', range: [0, 1.01] }, legend: { orientation: 'v', x: 0.02, y: 0.05, font: { size: 11 } } });
+    }
+    // sélecteurs
+    const opts = sorted.map((r) => `<option value="${r.key}">${r.model}</option>`).join('');
+    ['cm_model', 'cv_model', 'thr_model'].forEach((id) => { $(id).innerHTML = opts; $(id).value = D.best; });
+    drawCM(); drawCV(); if (task === 'binary') drawThr();
+    if (task === 'multiclass') {
+      const pcKeys = sorted.filter((r) => D.per_class[r.key]);
+      const cls = D.class_names;
+      NIDS.plot('c_pc', [{ type: 'heatmap', z: pcKeys.map((r) => cls.map((c) => D.per_class[r.key][c]['f1-score'])), x: cls, y: pcKeys.map((r) => r.model), zmin: 0, zmax: 1, colorscale: NIDS.SEQ,
+        text: pcKeys.map((r) => cls.map((c) => D.per_class[r.key][c]['f1-score'].toFixed(2))), texttemplate: '%{text}', xgap: 2, ygap: 2, hovertemplate: '%{y}<br>%{x} : F1 = %{z:.3f}<extra></extra>' }],
+        { margin: { l: 190 }, yaxis: { autorange: 'reversed' } });
+    }
+    // statistiques
+    if (profile === 'full' && D.stats) {
+      const st = D.stats, fr = st.friedman, mc = st.mcnemar;
+      const lab = (k) => (rows.find((r) => r.key === k) || {}).model || k;
+      $('stat_text').innerHTML = `<b>Friedman</b> : χ² = ${fr.chi2.toFixed(2)}, p = ${fr.p_value.toExponential(2)} (${fr.k_models} modèles × ${fr.n_folds} plis) → les performances ${fr.p_value < 0.05 ? 'diffèrent significativement' : 'ne diffèrent pas significativement'}.
+        Distance critique de Nemenyi (α = 5 %) : <b>${fr.critical_difference.toFixed(2)}</b> rang.<br>
+        <b>McNemar</b> (${lab(mc.model_a)} vs ${lab(mc.model_b)}, jeu de test) : b = ${mc.b}, c = ${mc.c}, p = ${Number(mc.p_value).toPrecision(3)} → ${mc.p_value < 0.05 ? 'erreurs significativement différentes' : 'pas de différence significative : les deux modèles se valent'}.`;
+      const rk = Object.entries(fr.mean_ranks).sort((a, b) => a[1] - b[1]);
+      const best = rk[0][1];
+      NIDS.plot('c_ranks', [{ type: 'bar', orientation: 'h', y: rk.map((x) => lab(x[0])), x: rk.map((x) => x[1]), marker: { color: rk.map((x) => x[1] - best <= fr.critical_difference ? NIDS.SERIES[0] : '#5a6270') },
+        hovertemplate: '%{y}<br>rang moyen %{x:.2f}<extra></extra>' }], { yaxis: { autorange: 'reversed' }, xaxis: { title: 'Rang moyen (1 = meilleur) — bleu : non distinguable du 1er (Nemenyi)' }, margin: { l: 190 },
+        shapes: [{ type: 'line', x0: best + fr.critical_difference, x1: best + fr.critical_difference, yref: 'paper', y0: 0, y1: 1, line: { color: '#fab219', dash: 'dot' } }] });
+      const fs = D.fold_scores;
+      NIDS.plot('c_folds', Object.keys(fs).filter((k) => k !== 'zero_r').map((k) => ({ type: 'box', name: lab(k), y: fs[k], boxpoints: 'all', jitter: 0.3, marker: { color: NIDS.SERIES[0], size: 5 }, line: { width: 1.5 } })),
+        { showlegend: false, xaxis: { tickangle: -35 }, yaxis: { title: task === 'binary' ? 'F1 par pli' : 'F1-macro par pli' }, margin: { b: 120 } });
+      NIDS.table('t_wil', st.wilcoxon.map((r) => ({ ...r, best: lab(r.best), model: lab(r.model) })), [{ key: 'best', label: 'Meilleur' }, { key: 'model', label: 'vs' }, { key: 'mean_diff', label: 'Δ moyen', fmt: 4 },
+        { key: 'p_value', label: 'p', fmt: 4 }, { key: 'p_holm', label: 'p (Holm)', fmt: 4 }, { key: 'significant', label: 'Signif.', fmt: (v) => v ? 'oui' : 'non' }], { maxHeight: '220px' });
+    }
+    NIDS.plot('c_time', [{ type: 'scatter', mode: 'markers+text', x: rows.map((r) => Math.max(r.fit_time_s, 0.01)), y: rows.map((r) => r[m]), text: rows.map((r) => r.model), textposition: 'top center',
+      textfont: { size: 10, color: '#c3c2b7' }, marker: { size: 10, color: NIDS.SERIES[0], line: { color: '#151a21', width: 2 } }, hovertemplate: '%{text}<br>fit %{x:.1f} s<br>score %{y:.4f}<extra></extra>' }],
+      { xaxis: { type: 'log', title: "Temps d'ajustement final (s, log)" }, yaxis: { title: task === 'binary' ? 'F1 test' : 'F1-macro test' } });
+    if (task === 'binary' && profile === 'full' && D.learning_curves) {
+      const tr = [];
+      Object.entries(D.learning_curves).forEach(([k, lc], i) => {
+        tr.push({ type: 'scatter', mode: 'lines+markers', name: `${lab(k)} — validation`, x: lc.sizes, y: lc.val_mean, line: { color: NIDS.SERIES[i], width: 2 }, marker: { size: 8 } });
+        tr.push({ type: 'scatter', mode: 'lines', name: `${lab(k)} — entraînement`, x: lc.sizes, y: lc.train_mean, line: { color: NIDS.SERIES[i], width: 1.5, dash: 'dot' } });
+      });
+      NIDS.plot('c_lc', tr, { xaxis: { title: "Taille de l'échantillon d'entraînement" }, yaxis: { title: 'F1' }, legend: { font: { size: 10 } } });
+    }
+    function lab(k) { return (rows.find((r) => r.key === k) || {}).model || k; }
+  }
+  function drawCM() {
+    const k = $('cm_model').value, c = D.curves[k];
+    if (!c) return;
+    const labels = task === 'binary' ? ['Normal', 'Attaque'] : D.class_names;
+    NIDS.confusionHeatmap('c_cm', c.confusion, labels);
+  }
+  function drawCV() {
+    const k = $('cv_model').value, r = D.rows.find((x) => x.key === k);
+    $('best_params').innerHTML = r ? `<b>Meilleurs hyperparamètres :</b> <code>${NIDS.esc(r.best_params)}</code><br>${NIDS.esc(r.note || '')}` : '';
+    const t = D.cv_tables[k];
+    if (!t) { $('t_cv').innerHTML = '<div class="loading">Modèle sans hyperparamètre (Zero-R) ou ensemble : pas de recherche.</div>'; return; }
+    const cols = Object.keys(t[0]).filter((c) => c.startsWith('param_') || c.startsWith('mean_test') || c.startsWith('rank_test_' + main()) || c === 'mean_fit_time')
+      .map((c) => ({ key: c, label: c.replace('param_clf__', '').replace('mean_test_', 'CV ').replace('rank_test_', 'rang ').replace('mean_fit_time', 'fit (s)'), fmt: 4 }));
+    NIDS.table('t_cv', t, cols, { maxHeight: '360px' });
+  }
+  function drawThr() {
+    const c = D.curves[$('thr_model').value];
+    if (!c || !c.thresholds) { Plotly.purge('c_thr'); return; }
+    const t = c.thresholds;
+    NIDS.plot('c_thr', [['precision', 'Précision'], ['recall', 'Rappel'], ['f1', 'F1'], ['false_alarm_rate', 'Taux de fausses alertes']].map(([k, l], i) => ({
+      type: 'scatter', mode: 'lines+markers', name: l, x: t.map((r) => r.threshold), y: t.map((r) => r[k]), line: { color: NIDS.SERIES[i], width: 2 }, marker: { size: 6 } })),
+      { xaxis: { title: 'Seuil sur P(attaque)' }, yaxis: { title: 'Score', range: [0, 1.02] }, hovermode: 'x unified' });
+  }
+  $('cm_model').addEventListener('change', drawCM);
+  $('cv_model').addEventListener('change', drawCV);
+  $('thr_model').addEventListener('change', drawThr);
+  load();
+})();
+</script>
+{% endblock %}
