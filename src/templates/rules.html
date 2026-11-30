@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Règles d'association{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Règles d'association (Apriori)</h1>
+  <p>Chaque flux devient une transaction d'items <code>attribut=modalité</code> (variables numériques discrétisées en terciles : bas / moyen / élevé).
+    Apriori extrait les itemsets fréquents niveau par niveau (anti-monotonie du support) ; on génère ensuite les règles <i>X ⇒ Y</i>.
+    Les règles dont le conséquent est la classe forment des <b>signatures d'intrusion lisibles</b>, à comparer aux règles des arbres de décision.</p></div></div>
+
+<div class="filters">
+  <div class="field"><label>Jeu de règles</label><div class="seg" id="set_seg"><button data-v="class" class="on">⇒ Normal / Attaque</button><button data-v="category">⇒ catégorie d'attaque</button><button data-v="all">Toutes</button></div></div>
+  <div class="field"><label>Support min : <b id="s_v">0,02</b></label><input type="range" id="s" min="0.02" max="0.4" step="0.01" value="0.02"></div>
+  <div class="field"><label>Confiance min : <b id="c_v">0,60</b></label><input type="range" id="c" min="0.6" max="1" step="0.01" value="0.6"></div>
+  <div class="field"><label>Lift min : <b id="l_v">1,0</b></label><input type="range" id="l" min="1" max="10" step="0.1" value="1"></div>
+  <div class="field"><label>Contient</label><input type="text" id="q" placeholder="ex. sttl=254, service=dns"></div>
+  <span class="badge info" id="n">—</span>
+</div>
+<div class="grid g2">
+  <div class="card"><div class="card-head"><h2>Support × confiance (couleur = lift)</h2></div><div id="c_sc" class="chart tall"></div></div>
+  <div class="card"><div class="card-head"><h2>Top règles par lift</h2></div><div id="c_top" class="chart tall"></div></div>
+</div>
+<div class="card section"><div class="card-head"><h2>Règles</h2><span class="hint">lift > 1 : association positive · conviction ∞ : règle sans exception</span></div><div id="t_rules"></div></div>
+<div class="card section">
+  <h2>Mesures</h2>
+  <dl class="kv"><dt>Support(X⇒Y)</dt><dd>P(X ∧ Y) : fréquence de la règle</dd><dt>Confiance</dt><dd>P(Y | X) = support(X∧Y) / support(X)</dd>
+    <dt>Lift</dt><dd>confiance / P(Y) : gain par rapport à l'indépendance (1 = aucune association)</dd><dt>Levier</dt><dd>P(X∧Y) − P(X)P(Y)</dd>
+    <dt>Conviction</dt><dd>(1 − P(Y)) / (1 − confiance) : fréquence des contre-exemples attendus sous indépendance</dd></dl>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const R = await NIDS.get('/api/rules');
+  let set = 'class';
+  NIDS.seg('set_seg', (v) => { set = v; draw(); });
+  ['s', 'c', 'l', 'q'].forEach((id) => $(id).addEventListener('input', draw));
+  function draw() {
+    const s = +$('s').value, c = +$('c').value, l = +$('l').value, q = $('q').value.toLowerCase();
+    $('s_v').textContent = s.toFixed(2).replace('.', ','); $('c_v').textContent = c.toFixed(2).replace('.', ','); $('l_v').textContent = l.toFixed(1).replace('.', ',');
+    const rows = (R[set] || []).filter((r) => r.support >= s && r.confidence >= c && r.lift >= l && (!q || (r.antecedent + ' ' + r.consequent).toLowerCase().includes(q)));
+    $('n').textContent = `${rows.length} règles`;
+    NIDS.table('t_rules', rows, [{ key: 'antecedent', label: 'Si (antécédent)' }, { key: 'consequent', label: 'Alors (conséquent)' }, { key: 'support', label: 'Support', fmt: 4 },
+      { key: 'confidence', label: 'Confiance', fmt: 4 }, { key: 'lift', label: 'Lift', fmt: 3 }, { key: 'leverage', label: 'Levier', fmt: 4 }, { key: 'conviction', label: 'Conviction', fmt: (v, r) => (v === null || v === undefined || v >= 999) && r.confidence >= 0.9999 ? '∞' : NIDS.fmt(v, 2) }],
+      { sortKey: 'lift', maxHeight: '480px' });
+    NIDS.plot('c_sc', [{ type: 'scattergl', mode: 'markers', x: rows.map((r) => r.support), y: rows.map((r) => r.confidence), text: rows.map((r) => `${r.antecedent}<br>⇒ ${r.consequent}`),
+      marker: { color: rows.map((r) => r.lift), colorscale: NIDS.SEQ.slice(1).map(([p, col], i, a) => [i / (a.length - 1), col]), size: 9, line: { color: '#151a21', width: 1 }, colorbar: { title: 'lift', thickness: 10 } },
+      hovertemplate: '%{text}<br>support %{x:.3f} · confiance %{y:.3f}<extra></extra>' }], { xaxis: { title: 'Support' }, yaxis: { title: 'Confiance' } });
+    const top = rows.slice().sort((a, b) => b.lift - a.lift).slice(0, 12).reverse();
+    NIDS.plot('c_top', [{ type: 'bar', orientation: 'h', y: top.map((r, i) => `R${12 - i}`), x: top.map((r) => r.lift), text: top.map((r) => `${r.antecedent} ⇒ ${r.consequent}`),
+      marker: { color: NIDS.SERIES[0] }, hovertemplate: '%{text}<br>lift %{x:.2f}<extra></extra>' }], { xaxis: { title: 'Lift' }, margin: { l: 50 } });
+  }
+  draw();
+})();
+</script>
+{% endblock %}

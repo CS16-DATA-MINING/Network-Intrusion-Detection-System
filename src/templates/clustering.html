@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Non supervisé{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Apprentissage non supervisé</h1>
+  <p>Les étiquettes ne sont <b>pas</b> utilisées pour former les groupes, seulement pour les évaluer a posteriori (indices externes).
+    Espace : 10 premières composantes principales (ACP) des features prétraitées (20 000 flux d'entraînement).</p></div></div>
+
+<div class="grid g4" id="kpis"></div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>K-Means : méthode du coude (WCSS)</h2><span class="hint">k-means++ vs initialisation aléatoire</span></div><div id="c_elbow" class="chart"></div></div>
+  <div class="card"><div class="card-head"><h2>Indices internes selon k</h2></div><div id="c_sil" class="chart"></div></div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Comparaison des algorithmes</h2><span class="hint">Silhouette ↑ · Davies-Bouldin ↓ · Rand / ARI / NMI / pureté vs catégories réelles</span></div>
+  <div id="t_cmp"></div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>Projection ACP (3 000 flux)</h2><div class="seg" id="color_seg"><button data-v="cluster" class="on">Couleur : cluster</button><button data-v="label">Couleur : classe réelle</button></div></div>
+    <div id="c_pca" class="chart tall"></div></div>
+  <div class="card"><div class="card-head"><h2>Clusters K-Means × catégories réelles</h2><span class="hint">% de chaque cluster</span></div><div id="c_ct" class="chart tall"></div></div>
+</div>
+
+<div class="card section"><div class="card-head"><h2>Profils des clusters K-Means (interprétation)</h2></div><div id="t_prof"></div></div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>AGNES — dendrogramme</h2><div class="seg" id="link_seg"><button data-v="ward" class="on">Ward</button><button data-v="complete">Complète</button><button data-v="average">Moyenne</button><button data-v="single">Simple</button></div></div>
+    <div id="c_dendro" class="chart tall"></div><div id="t_agnes"></div></div>
+  <div class="card"><div class="card-head"><h2>DBSCAN — graphe des k-distances (k = 10)</h2></div><div id="c_kd" class="chart"></div>
+    <p class="hint">Le « genou » de la courbe guide le choix de ε ; les points au-delà sont du bruit (densité trop faible).</p><div id="t_db"></div></div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>GMM — critères d'information</h2></div><div id="c_gmm" class="chart"></div></div>
+  <div class="card"><div class="card-head"><h2>Robustesse aux valeurs aberrantes : PAM vs K-Means</h2></div><div id="robust"></div><div id="diana"></div></div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Détection d'intrusions non supervisée (anomalies)</h2><span class="badge info">évaluée sur le jeu de test</span></div>
+  <div class="callout">Les détecteurs semi-supervisés n'apprennent que le trafic <b>normal</b> : tout écart est une alerte, ce qui permet de détecter des attaques jamais vues (zero-day),
+    au prix de plus de fausses alertes qu'un classifieur supervisé.</div>
+  <div class="grid g2"><div id="t_anom"></div><div id="c_anom" class="chart"></div></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const u = await NIDS.get('/api/unsupervised');
+  if (!u.comparison) return NIDS.showError('kpis', 'Résultats absents : lancez python -m src.run_unsupervised');
+  const best = u.comparison.slice().sort((a, b) => b.adjusted_rand_cat - a.adjusted_rand_cat)[0];
+  const bestAn = u.anomaly.slice().sort((a, b) => b.roc_auc - a.roc_auc)[0];
+  $('kpis').innerHTML = [['k optimal (coude)', u.k_elbow, `silhouette max : k = ${u.k_silhouette}`], ['Variance ACP (10 CP)', NIDS.pct(u.pca_explained.reduce((a, b) => a + b, 0)), 'espace de clustering'],
+    ['Meilleur ARI', best.adjusted_rand_cat.toFixed(3), best.algorithm], ['Meilleur détecteur', bestAn.roc_auc.toFixed(3) + ' AUC', bestAn.detector]]
+    .map(([l, v, s]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${NIDS.esc(s)}</span></div>`).join('');
+  const pp = u.kmeans_scan.filter((r) => r.init === 'k-means++'), rd = u.kmeans_scan.filter((r) => r.init === 'random');
+  NIDS.plot('c_elbow', [{ type: 'scatter', mode: 'lines+markers', name: 'k-means++', x: pp.map((r) => r.k), y: pp.map((r) => r.inertia_wcss), line: { color: NIDS.SERIES[0], width: 2 }, marker: { size: 8 } },
+    { type: 'scatter', mode: 'lines+markers', name: 'aléatoire', x: rd.map((r) => r.k), y: rd.map((r) => r.inertia_wcss), line: { color: NIDS.SERIES[1], width: 2, dash: 'dot' }, marker: { size: 8 } }],
+    { xaxis: { title: 'k', dtick: 1 }, yaxis: { title: 'Inertie intra-classe (WCSS)' }, shapes: [{ type: 'line', x0: u.k_elbow, x1: u.k_elbow, yref: 'paper', y0: 0, y1: 1, line: { color: '#fab219', dash: 'dot' } }],
+      annotations: [{ x: u.k_elbow, yref: 'paper', y: 0.92, text: ` coude k=${u.k_elbow}`, showarrow: false, font: { color: '#fab219' }, xanchor: 'left' }] });
+  NIDS.plot('c_sil', [{ type: 'scatter', mode: 'lines+markers', name: 'Silhouette', x: pp.map((r) => r.k), y: pp.map((r) => r.silhouette), line: { color: NIDS.SERIES[0], width: 2 }, marker: { size: 8 } },
+    { type: 'scatter', mode: 'lines+markers', name: 'Davies-Bouldin', x: pp.map((r) => r.k), y: pp.map((r) => r.davies_bouldin), line: { color: NIDS.SERIES[1], width: 2 }, marker: { size: 8 } }],
+    { xaxis: { title: 'k', dtick: 1 }, yaxis: { title: 'Indice' } });
+  NIDS.table('t_cmp', u.comparison, [{ key: 'algorithm', label: 'Algorithme' }, { key: 'n_clusters', label: 'Clusters' }, { key: 'noise_pct', label: '% bruit', fmt: 1 },
+    { key: 'silhouette', label: 'Silhouette', fmt: 3 }, { key: 'davies_bouldin', label: 'Davies-Bouldin', fmt: 3 }, { key: 'calinski_harabasz', label: 'Calinski-H.', fmt: 0 },
+    { key: 'rand_index_cat', label: 'Rand', fmt: 3 }, { key: 'adjusted_rand_cat', label: 'ARI', fmt: 3 }, { key: 'nmi_cat', label: 'NMI', fmt: 3 },
+    { key: 'purity_cat', label: 'Pureté (10 cat.)', fmt: 3 }, { key: 'purity_binary', label: 'Pureté (binaire)', fmt: 3 }], { sortKey: 'adjusted_rand_cat' });
+  const P = u.pca_points;
+  function drawPCA(mode) {
+    let tr;
+    if (mode === 'label') tr = [[0, 'Normal', NIDS.STATUS.normal], [1, 'Attaque', NIDS.STATUS.attack]].map(([l, n, c]) => {
+      const ii = P.label.map((x, i) => x === l ? i : -1).filter((i) => i >= 0);
+      return { type: 'scattergl', mode: 'markers', name: n, x: ii.map((i) => P.x[i]), y: ii.map((i) => P.y[i]), text: ii.map((i) => P.attack_cat[i]), marker: { color: c, size: 6, opacity: 0.6 }, hovertemplate: '%{text}<extra></extra>' };
+    });
+    else tr = [...new Set(P.cluster)].sort((a, b) => a - b).map((k) => {
+      const ii = P.cluster.map((x, i) => x === k ? i : -1).filter((i) => i >= 0);
+      return { type: 'scattergl', mode: 'markers', name: `Cluster ${k}`, x: ii.map((i) => P.x[i]), y: ii.map((i) => P.y[i]), text: ii.map((i) => P.attack_cat[i]), marker: { color: NIDS.SERIES[k % 8], size: 6, opacity: 0.6, symbol: k >= 8 ? 'diamond' : 'circle' }, hovertemplate: `cluster ${k} · %{text}<extra></extra>` };
+    });
+    NIDS.plot('c_pca', tr, { xaxis: { title: `CP1 (${NIDS.pct(u.pca_explained[0])})` }, yaxis: { title: `CP2 (${NIDS.pct(u.pca_explained[1])})` } });
+  }
+  NIDS.seg('color_seg', drawPCA); drawPCA('cluster');
+  const ct = u.cluster_vs_category;
+  const z = ct.values.map((r) => { const s = r.reduce((a, b) => a + b, 0) || 1; return r.map((x) => x / s); });
+  NIDS.plot('c_ct', [{ type: 'heatmap', z, x: ct.columns, y: ct.index.map((i) => `Cluster ${i}`), colorscale: NIDS.SEQ, zmin: 0, zmax: 1, xgap: 2, ygap: 2,
+    text: ct.values, texttemplate: '%{text}', hovertemplate: '%{y} · %{x}<br>%{text} flux (%{z:.1%})<extra></extra>' }], { margin: { l: 80, b: 90 }, xaxis: { tickangle: -35 } });
+  NIDS.table('t_prof', u.profiles, [{ key: 'cluster', label: 'Cluster' }, { key: 'taille', label: 'Taille' }, { key: 'pct_attaque', label: '% attaques', fmt: 'pct' },
+    { key: 'categorie_dominante', label: 'Catégorie dominante' }, { key: 'proto_mode', label: 'proto' }, { key: 'service_mode', label: 'service' }, { key: 'state_mode', label: 'état' },
+    { key: 'sbytes_med', label: 'sbytes méd.' }, { key: 'dbytes_med', label: 'dbytes méd.' }, { key: 'dur_med', label: 'dur méd.', fmt: 4 }, { key: 'sttl_med', label: 'sttl méd.' }]);
+  async function drawDendro(m) {
+    const d = await NIDS.get('/api/dendrogram?method=' + m);
+    if (!d.icoord) return;
+    NIDS.plot('c_dendro', d.icoord.map((x, i) => ({ type: 'scatter', mode: 'lines', x, y: d.dcoord[i], line: { color: NIDS.SERIES[0], width: 1.5 }, hoverinfo: 'y', showlegend: false })),
+      { xaxis: { tickvals: d.labels.map((_, i) => 5 + 10 * i), ticktext: d.labels, tickangle: -60, title: 'Feuilles (taille entre parenthèses)' }, yaxis: { title: 'Distance de fusion' }, margin: { b: 90 } });
+  }
+  NIDS.seg('link_seg', drawDendro); drawDendro('ward');
+  NIDS.table('t_agnes', u.agnes, [{ key: 'linkage', label: 'Liaison' }, { key: 'cophenetic_corr', label: 'Corr. cophénétique', fmt: 3 }, { key: 'silhouette', label: 'Silhouette', fmt: 3 },
+    { key: 'davies_bouldin', label: 'DB', fmt: 3 }, { key: 'largest_cluster_pct', label: '% plus gros cluster', fmt: 1 }]);
+  NIDS.plot('c_kd', [{ type: 'scatter', mode: 'lines', y: u.k_distance, line: { color: NIDS.SERIES[0], width: 2 }, hovertemplate: 'distance %{y:.3f}<extra></extra>' }], { xaxis: { title: 'Points triés' }, yaxis: { title: 'Distance au 10ᵉ voisin' } });
+  NIDS.table('t_db', u.dbscan_scan, [{ key: 'eps', label: 'ε', fmt: 3 }, { key: 'min_samples', label: 'minPts' }, { key: 'n_clusters', label: 'Clusters' }, { key: 'noise_pct', label: '% bruit', fmt: 1 }, { key: 'silhouette', label: 'Silhouette', fmt: 3 }], { maxHeight: '220px' });
+  NIDS.plot('c_gmm', [['bic', 'BIC'], ['aic', 'AIC']].map(([k, l], i) => ({ type: 'scatter', mode: 'lines+markers', name: l, x: u.gmm_scan.map((r) => r.k), y: u.gmm_scan.map((r) => r[k]), line: { color: NIDS.SERIES[i], width: 2 }, marker: { size: 8 } })),
+    { xaxis: { title: 'Nombre de composantes', dtick: 1 }, yaxis: { title: 'Critère (↓ meilleur)' } });
+  const rb = u.robustness;
+  $('robust').innerHTML = `<p>On injecte ${rb.outliers_injected} points aberrants (×15) dans l'échantillon de 1 500 flux puis on mesure le déplacement moyen des centres :</p>
+    <dl class="kv"><dt>K-Medoids (PAM)</dt><dd><b>${rb.pam_center_shift.toFixed(3)}</b></dd><dt>K-Means</dt><dd><b>${rb.kmeans_center_shift.toFixed(3)}</b></dd></dl>
+    <p class="hint">${rb.pam_center_shift < rb.kmeans_center_shift ? 'PAM est plus robuste : un medoïde est un point réel, insensible à la moyenne tirée par les outliers.' : 'Sur ces données, les deux méthodes se déplacent de façon comparable.'}</p>`;
+  $('diana').innerHTML = '<h3 style="margin-top:12px">DIANA — historique des scissions (descendant)</h3>' + u.diana_history.map((h, i) => `<div class="hint">Étape ${i + 1} : cluster de ${h.split_cluster_size} points (diamètre ${h.diameter.toFixed(2)}) → ${h.sizes.join(' + ')}</div>`).join('');
+  NIDS.table('t_anom', u.anomaly, [{ key: 'detector', label: 'Détecteur' }, { key: 'mode', label: 'Apprentissage' }, { key: 'roc_auc', label: 'ROC-AUC', fmt: 4 }, { key: 'pr_auc', label: 'PR-AUC', fmt: 4 },
+    { key: 'best_f1', label: 'F1 (seuil optimal)', fmt: 4 }, { key: 'precision_at_best', label: 'Précision', fmt: 3 }, { key: 'recall_at_best', label: 'Rappel', fmt: 3 }], { sortKey: 'roc_auc' });
+  const an = u.anomaly.slice().sort((a, b) => b.roc_auc - a.roc_auc);
+  NIDS.plot('c_anom', [{ type: 'bar', orientation: 'h', y: an.map((r) => `${r.detector} — ${r.mode.split(' ')[0]}`), x: an.map((r) => r.roc_auc), marker: { color: NIDS.SERIES[2] }, text: an.map((r) => r.roc_auc.toFixed(3)), textposition: 'outside' }],
+    { yaxis: { autorange: 'reversed' }, xaxis: { title: 'ROC-AUC (test)', range: [0.4, 1.05] }, margin: { l: 260 } });
+})();
+</script>
+{% endblock %}

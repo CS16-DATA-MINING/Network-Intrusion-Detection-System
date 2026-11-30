@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Analyse PCAP{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Analyse d'une capture réseau (PCAP)</h1>
+  <p>Le fichier est transformé en tuples UNSW-NB15 de 47 features par notre extracteur (Argus + Bro-IDS réimplémentés), puis chaque flux est classé.
+    Formats : <code>.pcap</code>, <code>.pcapng</code>, <code>.cap</code>, ou un <code>.csv</code> de flux déjà au schéma UNSW-NB15.</p></div></div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>1 · Source</h2>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".pcap,.pcapng,.cap,.csv" hidden>
+      <div style="font-size:28px">⇪</div><div><b>Déposez un fichier</b> ou cliquez pour parcourir</div><div class="hint" id="fname">max 200 Mo</div></label>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="hint">ou une capture de démonstration (avec vérité terrain) :</span>
+      <button class="btn small" data-demo="demo_unsw_replay" title="2 496 enregistrements réels UNSW-NB15 rejoués en paquets (9 familles d'attaques)">Rejeu UNSW-NB15 réel</button>
+      <button class="btn small" data-demo="demo_unsw_replay_ttl64" title="Même trafic, TTL remplacés par 64 : illustre l'artefact TTL">Rejeu, TTL modernes</button>
+      <button class="btn small" data-demo="demo_unsw_testbed" title="Scénarios écrits à la main (HTTP, DNS, FTP, SSH, SMTP + attaques didactiques)">Scénarios synthétiques</button>
+      <a class="btn small" href="/api/sample-csv">⬇ Exemple CSV</a>
+    </div>
+  </div>
+  <div class="card">
+    <h2>2 · Paramètres</h2>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+      <div class="field"><label>Profil de modèle</label><div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable (sans TTL)</button></div></div>
+      <div class="field"><label>Modèle binaire</label><select id="model"></select></div>
+      <div class="field"><label>Features ct_* (fenêtre de 100)</label><select id="ct_mode"><option value="block">Blocs (thèse, Alg. 3.7)</option><option value="sliding">Fenêtre glissante</option></select></div>
+      <div class="field"><label>Seuil d'alerte : <b id="thr_v">0,50</b></label><input type="range" id="thr" min="0.05" max="0.95" step="0.01" value="0.5"></div>
+      <button class="btn primary" id="run" disabled>Analyser</button>
+    </div>
+    <div class="callout" style="margin-top:12px">Profil <b>portable</b> recommandé pour une capture hors banc de test UNSW : les TTL (sttl, dttl, ct_state_ttl) sont un artefact de la topologie du banc (attaquants en TTL 254) et ne se transposent pas à un autre réseau.</div>
+    <div class="progress"><div class="ps" id="p1">Lecture & flux</div><div class="ps" id="p2">47 features</div><div class="ps" id="p3">Prétraitement</div><div class="ps" id="p4">Prédiction</div></div>
+  </div>
+</div>
+<div id="error"></div>
+
+<div id="results" class="hidden">
+  <div class="grid g5 section" id="kpis"></div>
+  <div id="truth" class="card section hidden">
+    <div class="card-head"><h2>Évaluation sur la vérité terrain</h2><span class="badge info">labels connus</span></div>
+    <div class="grid g2"><div id="truth_kpi"></div><div id="c_truth" class="chart"></div></div>
+  </div>
+  <div class="grid g2 section">
+    <div class="card"><div class="card-head"><h2>Catégories prédites</h2></div><div id="c_cat" class="chart"></div></div>
+    <div class="card"><div class="card-head"><h2>Chronologie des flux</h2><span class="hint">P(attaque) selon l'heure de début</span></div><div id="c_time" class="chart"></div></div>
+  </div>
+  <div class="grid g3 section">
+    <div class="card span2"><div class="card-head"><h2>IP sources suspectes</h2></div><div id="t_src"></div></div>
+    <div class="card"><div class="card-head"><h2>Services observés</h2></div><div id="c_srv" class="chart short"></div></div>
+  </div>
+  <div class="card section">
+    <div class="card-head"><h2>Tuples extraits et prédictions</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="text" id="search" placeholder="Filtrer (IP, service, catégorie…)" style="width:240px">
+        <label class="hint"><input type="checkbox" id="only_att"> attaques seulement</label>
+        <a class="btn small" id="dl">⬇ CSV (47 features + prédictions)</a></div></div>
+    <p class="hint">Cliquer une ligne pour voir le tuple complet et l'explication SHAP du flux.</p>
+    <div id="t_flows"></div>
+  </div>
+  <div id="flow_detail" class="card section hidden"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  let profile = 'full', file = null, R = null;
+  async function loadModels() {
+    const [ms, info] = await Promise.all([NIDS.get(`/api/models/list?task=binary&profile=${profile}`), NIDS.get('/api/model-info')]);
+    const best = info.best[profile].binary;
+    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' ★' : ''}</option>`).join('');
+  }
+  await loadModels();
+  NIDS.seg('prof_seg', async (v) => { profile = v; await loadModels(); });
+  $('thr').addEventListener('input', () => { $('thr_v').textContent = Number($('thr').value).toFixed(2).replace('.', ','); if (R) rethreshold(); });
+  const drop = $('drop');
+  ['dragover', 'dragenter'].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((e) => drop.addEventListener(e, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', (ev) => { ev.preventDefault(); if (ev.dataTransfer.files.length) setFile(ev.dataTransfer.files[0]); });
+  $('file').addEventListener('change', () => $('file').files.length && setFile($('file').files[0]));
+  function setFile(f) { file = f; $('fname').textContent = `${f.name} — ${(f.size / 1e6).toFixed(2)} Mo`; $('run').disabled = false; }
+  $('run').addEventListener('click', () => run(null));
+  document.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', () => run(b.dataset.demo)));
+  const steps = ['p1', 'p2', 'p3', 'p4'];
+  function prog(i, done = false) { steps.forEach((s, j) => { $(s).className = 'ps ' + (j < i || done ? 'done' : j === i ? 'run' : ''); }); }
+  async function run(demo) {
+    $('error').innerHTML = ''; prog(0);
+    const fd = new FormData();
+    if (demo) fd.append('demo', demo); else fd.append('file', file);
+    fd.append('profile', profile); fd.append('model', $('model').value); fd.append('threshold', $('thr').value); fd.append('ct_mode', $('ct_mode').value);
+    let k = 0; const tick = setInterval(() => { if (k < 3) prog(++k); }, 350);
+    document.querySelectorAll('[data-demo],#run').forEach((b) => b.disabled = true);
+    try {
+      const r = await fetch('/api/pcap', { method: 'POST', body: fd });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      R = j; prog(4, true); render();
+    } catch (e) { NIDS.showError('error', e); steps.forEach((s) => $(s).className = 'ps'); }
+    finally { clearInterval(tick); document.querySelectorAll('[data-demo]').forEach((b) => b.disabled = false); $('run').disabled = !file; }
+  }
+  function rethreshold() {
+    const t = Number($('thr').value);
+    R.flows.forEach((f) => {
+      f.prediction = f.proba_attaque >= t ? 1 : 0;
+      f.categorie_predite = f.prediction ? f.categorie_attaque : 'Normal';
+    });
+    render(true);
+  }
+  function render(local = false) {
+    $('results').classList.remove('hidden');
+    const fl = R.flows, att = fl.filter((f) => f.prediction === 1);
+    const kp = [['Paquets', R.n_packets != null ? NIDS.fmt(R.n_packets) : 'CSV', R.filename], ['Flux (tuples)', NIDS.fmt(R.n_flows), `extraction ${R.extraction_s} s`],
+      ['Alertes', NIDS.fmt(att.length), NIDS.pct(att.length / fl.length) + ' des flux'], ['IP sources suspectes', new Set(att.map((f) => f.srcip)).size, 'distinctes'],
+      ['Prédiction', `${(R.prediction_s * 1000).toFixed(0)} ms`, `${(R.prediction_s * 1e6 / fl.length).toFixed(0)} µs / flux`]];
+    $('kpis').innerHTML = kp.map(([l, v, s]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${NIDS.esc(s)}</span></div>`).join('');
+    const cc = {}; fl.forEach((f) => cc[f.categorie_predite] = (cc[f.categorie_predite] || 0) + 1);
+    const ce = Object.entries(cc).sort((a, b) => b[1] - a[1]);
+    NIDS.plot('c_cat', [{ type: 'bar', orientation: 'h', y: ce.map((x) => x[0]), x: ce.map((x) => x[1]), marker: { color: ce.map(([c]) => c === 'Normal' ? NIDS.STATUS.normal : NIDS.STATUS.attack) },
+      text: ce.map((x) => x[1]), textposition: 'outside', hovertemplate: '%{y} : %{x} flux<extra></extra>' }], { yaxis: { autorange: 'reversed' }, margin: { l: 150, r: 40 } });
+    const tl = R.timeline;
+    const byLab = (lab) => fl.map((f, i) => [f, i]).filter(([f]) => f.prediction === lab);
+    NIDS.plot('c_time', [[0, 'Normal', NIDS.STATUS.normal], [1, 'Attaque', NIDS.STATUS.attack]].map(([lab, n, col]) => {
+      const ii = byLab(lab);
+      return { type: 'scattergl', mode: 'markers', name: n, x: ii.map(([, i]) => tl.t[i]), y: ii.map(([f]) => f.proba_attaque), text: ii.map(([f]) => `#${f.flow_id} ${f.srcip} → ${f.dstip}:${f.dsport}<br>${f.categorie_predite}`),
+        marker: { color: col, size: 8, opacity: 0.75, line: { color: '#151a21', width: 1 } }, hovertemplate: '%{text}<br>t = %{x:.1f} s · P = %{y:.3f}<extra></extra>' };
+    }), { xaxis: { title: 'Secondes depuis le début de la capture' }, yaxis: { title: 'P(attaque)', range: [-0.03, 1.03] },
+      shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: Number($('thr').value), y1: Number($('thr').value), line: { color: '#fab219', dash: 'dot' } }] });
+    if (!local) {
+      NIDS.table('t_src', R.top_src, [{ key: 'srcip', label: 'IP source' }, { key: 'flux', label: 'Flux en alerte' }, { key: 'proba_moy', label: 'P moyenne', fmt: 3 },
+        { key: 'destinations', label: 'Destinations' }, { key: 'octets', label: 'Octets envoyés' }, { key: 'categories', label: 'Catégories' }]);
+      const sv = Object.entries(R.service_counts);
+      NIDS.plot('c_srv', [{ type: 'bar', x: sv.map((x) => x[0]), y: sv.map((x) => x[1]), marker: { color: NIDS.SERIES[0] }, hovertemplate: '%{x} : %{y} flux<extra></extra>' }], { margin: { b: 40 } });
+      $('dl').href = `/api/pcap/${R.job}/download`;
+      if (R.truth) {
+        $('truth').classList.remove('hidden');
+        const t = R.truth;
+        $('truth_kpi').innerHTML = `<div class="grid g3">${[['Accuracy', t.accuracy], ['Précision', t.precision], ['Rappel (détection)', t.recall], ['F1', t.f1], ['Fausses alertes (FPR)', t.false_alarm_rate], ["Type d'attaque exact", t.attack_type_accuracy]]
+          .map(([l, v]) => `<div class="kpi"><span class="label">${l}</span><span class="value" style="font-size:22px">${NIDS.pct(v, 1)}</span></div>`).join('')}</div>
+          ${t.unseen ? `<p class="hint" style="margin-top:10px"><b>Flux jamais vus à l'entraînement</b> (${t.unseen.n} flux dont ${t.unseen.n_attacks} attaques) : rappel ${NIDS.pct(t.unseen.recall, 1)}, fausses alertes ${NIDS.pct(t.unseen.false_alarm_rate, 1)}, type d'attaque exact ${NIDS.pct(t.unseen.attack_type_accuracy, 1)}.</p>` : ''}
+          <p class="hint" style="margin-top:10px">Mesure de la chaîne complète PCAP → tuples → modèle sur une capture dont on connaît l'étiquette de chaque flux. Type d'attaque exact : parmi les vraies attaques.</p>`;
+        if (t.confusion_cat) NIDS.confusionHeatmap('c_truth', t.confusion_cat.matrix, t.confusion_cat.labels);
+      } else $('truth').classList.add('hidden');
+    }
+    drawFlows();
+  }
+  function drawFlows() {
+    const q = $('search').value.toLowerCase(), only = $('only_att').checked;
+    const rows = R.flows.filter((f) => (!only || f.prediction === 1) && (!q || JSON.stringify(f).toLowerCase().includes(q)));
+    const cols = [{ key: 'flow_id', label: '#' }, { key: 'srcip', label: 'Source' }, { key: 'sport', label: 'sport' }, { key: 'dstip', label: 'Destination' }, { key: 'dsport', label: 'dsport' },
+      { key: 'proto', label: 'proto' }, { key: 'service', label: 'service' }, { key: 'state', label: 'état' }, { key: 'dur', label: 'dur', fmt: 4 }, { key: 'sbytes', label: 'sbytes' }, { key: 'dbytes', label: 'dbytes' },
+      { key: 'spkts', label: 'spkts' }, { key: 'dpkts', label: 'dpkts' }, { key: 'sttl', label: 'sttl' }, { key: 'dttl', label: 'dttl' },
+      { key: 'proba_attaque', label: 'P(attaque)', html: (r) => `<div class="meter" style="width:80px;display:inline-block;margin:0 6px 0 0;vertical-align:middle"><span style="width:${100 * r.proba_attaque}%;background:${r.prediction ? NIDS.STATUS.attack : NIDS.STATUS.normal}"></span></div>${r.proba_attaque.toFixed(3)}` },
+      { key: 'categorie_predite', label: "Prédiction / type d'attaque", html: (r) => `<span class="badge ${r.prediction ? 'attack' : 'normal'}">${r.prediction ? '⚠ ' : '✓ '}${NIDS.esc(r.categorie_predite)}</span>${r.prediction ? ` <span class="hint">${NIDS.pct(r.prediction ? r.confiance_categorie : 0, 0)}</span>` : ''}` }];
+    if (R.flows[0] && 'true_attack_cat' in R.flows[0]) cols.push({ key: 'true_attack_cat', label: 'Vérité' });
+    NIDS.table('t_flows', rows, cols, { maxHeight: '520px', rowClass: (r) => 'clickable ' + (r.prediction ? 'attack' : ''), onRow: showFlow });
+  }
+  $('search').addEventListener('input', drawFlows); $('only_att').addEventListener('change', drawFlows);
+  // lien direct vers une démonstration : /pcap?demo=demo_unsw_replay&profile=portable
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('profile') === 'portable') document.querySelector('#prof_seg [data-v="portable"]').click();
+  if (qs.get('demo')) setTimeout(() => run(qs.get('demo')), 300);
+  async function showFlow(f) {
+    const box = $('flow_detail');
+    box.classList.remove('hidden'); box.innerHTML = '<div class="loading">Explication…</div>';
+    try {
+      const d = await NIDS.get(`/api/pcap/${R.job}/flow/${f.flow_id}`);
+      const c = d.explanation.contributions.slice().reverse();
+      box.innerHTML = `<div class="card-head"><h2>Flux #${f.flow_id} : ${NIDS.esc(f.srcip)}:${f.sport} → ${NIDS.esc(f.dstip)}:${f.dsport} (${f.proto})</h2>
+        <span class="badge ${f.prediction ? 'attack' : 'normal'}">${NIDS.esc(f.categorie_predite)}</span></div>
+        <div class="callout">${d.text.replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')}</div>
+        <div class="grid g2"><div id="c_fshap" class="chart"></div><div><h3>Tuple UNSW-NB15 généré (47 features)</h3><div class="table-wrap" style="max-height:330px"><table><tbody>
+        ${Object.entries(d.tuple).map(([k, v]) => `<tr><td class="mono">${k}</td><td class="num">${typeof v === 'number' ? NIDS.fmt(v, 6) : NIDS.esc(v)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
+      NIDS.plot('c_fshap', [{ type: 'bar', orientation: 'h', y: c.map((x) => `${x.feature} = ${typeof x.value === 'number' ? NIDS.fmt(x.value, 3) : x.value}`), x: c.map((x) => x.contribution),
+        marker: { color: c.map((x) => x.contribution > 0 ? NIDS.STATUS.attack : NIDS.STATUS.normal) }, hovertemplate: '%{y}<br>%{x:+.3f}<extra></extra>' }],
+        { xaxis: { title: 'Contribution SHAP (log-odds) ← normal · attaque →' }, margin: { l: 190 } });
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) { NIDS.showError(box, e); }
+  }
+})();
+</script>
+{% endblock %}
