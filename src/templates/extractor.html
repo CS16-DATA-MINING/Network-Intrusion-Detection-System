@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Génération des tuples{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Génération des tuples UNSW-NB15 depuis un PCAP</h1>
+  <p>Réimplémentation en Python du cadre de création des features décrit dans la thèse de N. Moustafa (§3.5, Figure 3.4) : les 47 features
+    du jeu sont produites à partir des paquets bruts, ce qui permet d'appliquer les modèles à <b>n'importe quelle capture</b>.</p></div>
+  <a class="btn primary" href="/pcap">Essayer sur un PCAP</a></div>
+
+<div class="card">
+  <h2>Cadre de la thèse et notre implémentation</h2>
+  <div class="pipeline">
+    <div class="step"><b>Fichiers PCAP</b><span><code>src/pcap/reader.py</code> : pcap/pcapng natif, Ethernet, VLAN, SLL, IPv4/IPv6, ARP</span></div>
+    <div class="step"><b>Argus</b><span><code>src/pcap/flows.py</code> : flux bidirectionnels, états, octets, TTL, pertes, gigue, RTT</span></div>
+    <div class="step"><b>Bro-IDS</b><span><code>src/pcap/app_layer.py</code> : DPD des services, journaux HTTP & FTP</span></div>
+    <div class="step"><b>Appariement</b><span>sur (srcip, sport, dstip, dsport, proto)</span></div>
+    <div class="step"><b>Features additionnelles</b><span>Alg. 3.2 à 3.9 : is_sm_ips_ports, ct_state_ttl, ct_* sur 100 connexions</span></div>
+    <div class="step"><b>CSV</b><span>47 colonnes, ordre officiel</span></div>
+  </div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>Fidélité des formules (CSV officiel, 200 000 flux)</h2></div>
+    <div id="t_fid"></div>
+    <p class="hint">Nous avons retrouvé empiriquement les formules d'Argus. Exemple : la charge n'est pas sbytes·8/dur (7,6 % de concordance) mais
+      (sbytes − sbytes/spkts)·8/dur, c'est-à-dire en excluant un paquet (99,7 %). Les ct_* (fenêtres de 100 connexions) ne sont reproductibles
+      qu'approximativement : le CSV publié ne contient qu'un sous-ensemble des enregistrements Argus et l'ordre exact n'est pas documenté.</p></div>
+  <div class="card"><div class="card-head"><h2>Test aller-retour : enregistrement réel → PCAP → features</h2></div>
+    <div id="t_rt"></div>
+    <p class="hint">2 496 enregistrements contigus du CSV officiel (fichier 4, toutes les familles d'attaques) sont rejoués en paquets
+      (mêmes IP, ports, TTL, paquets, octets, durée, état, service) puis ré-extraits par notre extracteur ; concordance sur les flux appariés sans ambiguïté.</p></div>
+</div>
+
+<div class="card section"><div class="card-head"><h2>Évaluation de bout en bout : PCAP → 47 features → modèles déployés</h2><span class="hint">vérité terrain par flux</span></div>
+  <div id="t_e2e"></div>
+  <div class="callout warn"><b>Artefact TTL, démontré :</b> sur le même trafic réel rejoué avec des TTL de 64, le profil <b>complet</b> ne détecte presque plus rien
+    (il a appris « TTL 254 ⇒ attaque », propriété du banc de test), alors que le profil <b>portable</b>, entraîné sans sttl/dttl/ct_state_ttl, garde exactement
+    les mêmes performances. Recommandation : profil portable pour toute capture provenant d'un autre réseau.
+    Les « scénarios synthétiques », écrits à la main, ne reproduisent pas le comportement des attaques IXIA du banc de test et sont moins bien reconnus.</div>
+</div>
+
+<div class="card section"><h2>Dictionnaire des 47 features (Tables 3.10 à 3.14 de la thèse)</h2><div id="groups"></div></div>
+
+<div class="card section">
+  <h2>Règles d'implémentation principales</h2>
+  <dl class="kv">
+    <dt>Flux</dt><dd>Clé bidirectionnelle (proto, n° de protocole IP, extrémités triées) ; l'initiateur est l'émetteur du premier paquet (ou le destinataire d'un SYN/ACK isolé). Nouveau flux après un timeout d'inactivité de 60 s, ou sur un SYN après fermeture (RST, ou FIN des deux côtés + ACK).</dd>
+    <dt>state</dt><dd>TCP : RST si reset ; FIN si FIN vu ; REQ si SYN sans réponse ; ACC si SYN/ACK sans ACK final ; CON si bidirectionnel ; INT sinon. UDP/autres : CON si réponse, INT sinon. ICMP : ECO / ECR / URH / URN / TXD.</dd>
+    <dt>sbytes, dbytes</dt><dd>Somme des longueurs de trame (en-tête Ethernet inclus, comme Argus : 2 requêtes DNS de 66 octets → sbytes = 132).</dd>
+    <dt>sttl, dttl</dt><dd>TTL / hop-limit du premier paquet de chaque direction (0 si aucune).</dd>
+    <dt>sloss, dloss</dt><dd>Segments TCP dont la fin de séquence est déjà couverte (retransmissions), arithmétique modulo 2³².</dd>
+    <dt>sintpkt, sjit</dt><dd>Moyenne et écart-type des temps inter-paquets d'une direction (ms).</dd>
+    <dt>synack, ackdat, tcprtt</dt><dd>SYN → SYN/ACK, SYN/ACK → ACK, et leur somme (s).</dd>
+    <dt>swin, dwin</dt><dd>Fenêtre TCP du premier segment, saturée à 255 (99,99 % des valeurs TCP du jeu valent 0 ou 255).</dd>
+    <dt>service</dt><dd>Détection par signature (comme le DPD de Bro) : requête/réponse HTTP, bannière SSH, TLS, SMTP, FTP, POP3, IRC ; ftp-data via les ports négociés PORT/PASV/EPSV ; UDP par port (dns, dhcp, snmp, radius). Un port 80 sans charge utile reste « - ».</dd>
+    <dt>trans_depth, res_bdy_len</dt><dd>Nombre de requêtes HTTP du flux ; somme des Content-Length des réponses (ou octets après l'en-tête).</dd>
+    <dt>ct_flw_http_mthd, is_ftp_login, ct_ftp_cmd</dt><dd>Nombre de GET/POST ; 1 si USER et PASS ; nombre de commandes FTP.</dd>
+    <dt>ct_* (fenêtre 100)</dt><dd>Flux triés par ltime ; comptage des connexions partageant la clé (srcip+service, dstip, srcip+dsport, …) dans le bloc de 100 enregistrements (Alg. 3.7–3.9), ou dans les 100 dernières connexions (mode glissant).</dd>
+  </dl>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const d = await NIDS.get('/api/extractor');
+  NIDS.table('t_fid', d.fidelity, [{ key: 'feature', label: 'Feature' }, { key: 'formule', label: 'Formule / règle' },
+    { key: 'concordance_pct', label: 'Concordance', html: (r) => `<b>${r.concordance_pct.toFixed(2)} %</b>` }, { key: 'n', label: 'n' }]);
+  NIDS.table('t_e2e', d.pcap_e2e, [{ key: 'description', label: 'Capture' }, { key: 'profile', label: 'Profil', fmt: (v) => v === 'full' ? 'complet' : 'portable' }, { key: 'subset', label: 'Flux évalués' },
+    { key: 'n_flows', label: 'Flux' }, { key: 'n_attacks', label: 'Attaques' }, { key: 'precision', label: 'Précision', fmt: 3 }, { key: 'recall', label: 'Rappel', fmt: 3 },
+    { key: 'f1', label: 'F1', fmt: 3 }, { key: 'false_alarm_rate', label: 'FPR', fmt: 3 }, { key: 'attack_type_accuracy', label: "Type d'attaque exact", fmt: 3 }],
+    { rowClass: (r) => r.pcap === 'demo_unsw_replay_ttl64' ? 'best' : '' });
+  NIDS.table('t_rt', d.replay_fidelity, [{ key: 'feature', label: 'Feature' }, { key: 'critere', label: 'Critère' },
+    { key: 'concordance_pct', label: 'Concordance', html: (r) => `<b>${r.concordance_pct.toFixed(2)} %</b>` }, { key: 'n', label: 'Flux comparés' }], { maxHeight: '330px' });
+  document.getElementById('groups').innerHTML = d.groups.map((g) => `<h3 style="margin-top:12px">${NIDS.esc(g.source)}</h3><div class="table-wrap" style="max-height:none"><table><tbody>` +
+    g.features.map((f) => `<tr><td class="mono" style="width:180px">${f.name}</td><td>${NIDS.esc(f.description)}</td><td style="width:160px">${f.used ? '<span class="badge info">feature du modèle</span>' : '<span class="badge muted">identifiant / exclu</span>'}</td></tr>`).join('') + '</tbody></table></div>').join('');
+})();
+</script>
+{% endblock %}
