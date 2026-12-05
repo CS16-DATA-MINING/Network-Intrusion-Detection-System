@@ -353,8 +353,58 @@ def presets() -> dict:
     return PRESETS
 
 
+def validate_flow(values: dict) -> list[str]:
+    """Contrôle la saisie du formulaire de prédiction.
+
+    Erreurs bloquantes (ValueError) : valeur non numérique, infinie ou négative (toutes les
+    features numériques de UNSW-NB15 sont >= 0), modalité catégorielle vide.
+    Avertissements (renvoyés) : combinaisons incohérentes qui n'empêchent pas la prédiction.
+    """
+    if not isinstance(values, dict):
+        raise ValueError("Format invalide : un objet {feature: valeur} est attendu.")
+    errors = []
+    for c in C.NUMERIC_FEATURES:
+        v = values.get(c)
+        if v is None or v == "":
+            continue                                   # valeur manquante : imputée (médiane du train)
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            errors.append(f"{c} : « {v} » n'est pas un nombre")
+            continue
+        if not np.isfinite(x):
+            errors.append(f"{c} : valeur infinie")
+        elif x < 0:
+            errors.append(f"{c} : valeur négative ({x:g}) impossible")
+    for c in C.CATEGORICAL_FEATURES:
+        if c in values and not str(values.get(c) or "").strip():
+            errors.append(f"{c} : modalité vide")
+    if errors:
+        raise ValueError("Saisie invalide — " + " ; ".join(errors[:6]) + (" …" if len(errors) > 6 else ""))
+
+    def num(c):
+        try:
+            return float(values.get(c) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    warn = []
+    for side in ("s", "d"):
+        if num(f"{side}bytes") > 0 and num(f"{side}pkts") == 0:
+            warn.append(f"{side}bytes > 0 alors que {side}pkts = 0")
+        if num(f"{side}pkts") > 0 and num(f"{side}bytes") == 0:
+            warn.append(f"{side}pkts > 0 alors que {side}bytes = 0")
+    if num("dur") == 0 and (num("spkts") + num("dpkts")) > 2:
+        warn.append("durée nulle pour un flux de plus de 2 paquets")
+    if str(values.get("proto", "")).lower() != "tcp" and (num("synack") > 0 or num("ackdat") > 0):
+        warn.append("synack/ackdat renseignés pour un protocole autre que TCP")
+    return warn
+
+
 def predict_one(values: dict, model_key: str | None, profile: str, threshold: float) -> dict:
     from src.evaluation import explain as EX
+    if not 0 < threshold < 1:
+        raise ValueError("Le seuil doit être strictement compris entre 0 et 1.")
+    warnings = validate_flow(values)
     from src.models import load_model, predict_flows
     df = pd.DataFrame([{c: values.get(c) for c in C.FEATURES}])
     t0 = time.time()
@@ -372,7 +422,7 @@ def predict_one(values: dict, model_key: str | None, profile: str, threshold: fl
            "attack_type": r["categorie_attaque"], "attack_type_proba": float(r["proba_categorie_attaque"]),
            "multiclass": p_multi, "explanation": ex,
            "model": model_key or reg["best"][profile]["binary"],
-           "latency_ms": round(1000 * (time.time() - t0), 1)}
+           "latency_ms": round(1000 * (time.time() - t0), 1), "warnings": warnings}
     out["text"] = EX.text_explanation(out["prediction"], out["proba"], out["category"], ex["contributions"])
     um = unsup_models()
     if um is not None:

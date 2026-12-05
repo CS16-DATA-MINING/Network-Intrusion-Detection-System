@@ -69,3 +69,16 @@ def test_api_pcap_demo_and_errors(client):
     empty = client.post("/api/pcap", data={"file": (io.BytesIO(b"garbage-bytes"), "x.pcap")},
                         content_type="multipart/form-data")
     assert empty.status_code == 400
+
+
+def test_api_predict_rejects_invalid_input(client):
+    from src import services as S
+    base = S.presets()[next(iter(S.presets()))]
+    bad = dict(base, sbytes=-5, dur="abc")
+    r = client.post("/api/predict", json={"features": bad})
+    assert r.status_code == 400 and "Saisie invalide" in r.get_json()["error"]
+    r = client.post("/api/predict", json={"features": base, "threshold": 1.5})
+    assert r.status_code == 400
+    warn = dict(base, sbytes=1000, spkts=0)
+    j = client.post("/api/predict", json={"features": warn}).get_json()
+    assert any("spkts = 0" in w for w in j["warnings"])
