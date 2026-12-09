@@ -35,7 +35,6 @@ data/raw/UNSW-NB15_4.csv
 # --- Modèles trop lourds (> 20 Mo, regénérables via scripts/train.py) ---
 models/all/multiclass_full_voting.joblib
 models/all/multiclass_full_extra_trees.joblib
-models/all/multiclass_portable_random_forest.joblib
 
 # --- Documents externes / fichiers perso ---
 NourMoustafathesis.pdf
