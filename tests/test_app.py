@@ -17,7 +17,7 @@ def client():
     return app.test_client()
 
 
-@pytest.mark.parametrize("url", ["/", "/eda", "/stats", "/models", "/importance", "/predict", "/pcap",
+@pytest.mark.parametrize("url", ["/", "/quality", "/eda", "/stats", "/models", "/importance", "/predict", "/batch", "/pcap", "/history",
                                  "/clustering", "/rules", "/extractor", "/about"])
 def test_pages_render(client, url):
     r = client.get(url)
@@ -82,3 +82,10 @@ def test_api_predict_rejects_invalid_input(client):
     warn = dict(base, sbytes=1000, spkts=0)
     j = client.post("/api/predict", json={"features": warn}).get_json()
     assert any("spkts = 0" in w for w in j["warnings"])
+
+
+def test_stats_and_importance_extras(client):
+    st = client.get("/api/stats").get_json()
+    assert st["dunn"] and {"group_a", "group_b", "p_bh"} <= set(st["dunn"][0])
+    imp = client.get("/api/importance").get_json()
+    assert imp["tree_rules"] and "class: Attaque" in imp["tree_rules"]["rules"]
