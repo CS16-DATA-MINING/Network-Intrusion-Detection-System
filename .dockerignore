@@ -14,4 +14,3 @@ DM_PROJECT
 *.png
 reports/metrics/*.log
 tests
-.env
