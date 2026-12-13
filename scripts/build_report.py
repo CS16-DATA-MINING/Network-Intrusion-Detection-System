@@ -115,14 +115,17 @@ def robustness_section() -> str:
     g = pd.DataFrame(lk["group_cv"])
     g["task"] = g["task"].map({"binary": "binaire (F1)", "multiclass": "multi-classe (F1-macro)"})
     g["delta"] = g["delta"] * 100
-    worst = g["delta"].abs().max()
-    if worst < 2:
-        interp = (f"Les écarts ne dépassent pas {num(worst, 2)} point(s) : la CV standard n'est pas gonflée par les vecteurs répétés.")
-        if (g["delta"] > 0).all():
-            interp += (" Le score par groupe est même légèrement supérieur : ces vecteurs portent des étiquettes contradictoires, "
-                       "et les regrouper d'un seul côté retire de la validation des erreurs inévitables.")
+    # écart = CV par groupe - CV standard : négatif = la CV standard était gonflée par les vecteurs répétés
+    drop, gain = -g["delta"].min(), g["delta"].max()
+    if drop < 0.5:
+        interp = (("Aucun modèle ne perd de score" if drop < 0.01 else "Aucun modèle ne perd plus de " + num(drop, 2) + " point")
+                  + " en CV par groupe : la CV standard n'est <b>pas gonflée</b> par les vecteurs répétés.")
+        if gain >= 0.5:
+            interp += (f" Le score par groupe est même plus élevé (jusqu'à +{num(gain, 2)} points en multi-classe) : ces vecteurs "
+                       "portent des étiquettes contradictoires et, regroupés d'un seul côté, ils retirent de la validation des "
+                       "erreurs inévitables. La CV standard utilisée pour la sélection est donc plutôt <b>prudente</b>.")
     else:
-        interp = (f"L'écart atteint {num(worst, 2)} points pour au moins un modèle : les vecteurs répétés influencent la CV "
+        interp = (f"Un modèle perd jusqu'à {num(drop, 2)} points en CV par groupe : les vecteurs répétés gonflent la CV "
                   "standard, dont les scores doivent être lus comme légèrement optimistes.")
     out = [f"""<section><h2>Audits de robustesse du protocole</h2>
 <p>Ces contrôles (<code>python -m src.run_robustness</code>, page « Robustesse & audits » de l'application) vérifient que les
