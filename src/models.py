@@ -213,6 +213,12 @@ def predict_proba_frame(df: pd.DataFrame, task: str = "binary", key: str | None 
     demandé parmi ceux comparés (models/all/).
     """
     reg = load_registry()
+    available = reg["models"][profile][task]
+    if key is not None and key not in available:
+        # ex. AdaBoost n'est entraîné que pour le profil complet : message clair au lieu d'un KeyError
+        names = ", ".join(v.get("name", k) for k, v in available.items())
+        raise ValueError(f"Le modèle « {key} » n'existe pas pour le profil "
+                         f"{'portable' if profile == 'portable' else 'complet'} ({task}). Modèles disponibles : {names}.")
     if LIGHT:
         if key is None and (profile != "full" or task == "multiclass"):
             key = reg["best"][profile][task]

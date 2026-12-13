@@ -92,3 +92,17 @@ def test_every_category_is_recognised_somewhere():
     out = predict_flows(sample)
     hits = {c: int(((out["categorie_predite"] == c) & (sample["attack_cat"] == c)).sum()) for c in C.ATTACK_CATEGORIES}
     assert all(v > 0 for v in hits.values()), hits
+
+
+def test_model_missing_from_profile_gives_clear_error():
+    """AdaBoost n'existe qu'en profil complet : en portable, erreur lisible (pas un KeyError brut)."""
+    import pandas as pd, pytest
+    from src import config as C
+    from src.models import load_registry, predict_flows
+    reg = load_registry()
+    missing = [k for k in reg["models"]["full"]["binary"] if k not in reg["models"]["portable"]["binary"]]
+    if not missing:
+        pytest.skip("tous les modèles existent dans les deux profils")
+    df = pd.read_csv(C.PROCESSED_DIR / "test.csv", nrows=5)
+    with pytest.raises(ValueError, match="Modèles disponibles"):
+        predict_flows(df, model_key=missing[0], profile="portable")
