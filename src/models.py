@@ -6,6 +6,7 @@ dans chaque pli de validation croisée (aucune fuite du pli de validation).
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -157,6 +158,22 @@ ENSEMBLE_NAMES = {"voting": ("Vote souple (RF+ET+XGB)", "Extension — méta-ens
 # ---------------------------------------------------------------------------
 # Chargement & prédiction (utilisé par l'application)
 # ---------------------------------------------------------------------------
+# Mode léger (hébergement gratuit à 512 Mo de RAM) : NIDS_LIGHT=1 remplace les modèles les plus
+# lourds en mémoire (stacking, vote, Extra Trees, K-NN, forêts multi-classes) par XGBoost.
+# Le détecteur binaire déployé (SVM, 150 Ko) est conservé ; seule la catégorie d'attaque change de modèle.
+LIGHT = os.environ.get("NIDS_LIGHT", "0").lower() in ("1", "true", "yes")
+LIGHT_FALLBACK = "xgboost"
+HEAVY_MB = 9.0          # au-delà de cette taille de fichier, un modèle est jugé trop lourd en mode léger
+
+
+def is_heavy(task: str, key: str, profile: str = "full") -> bool:
+    entry = load_registry()["models"][profile][task].get(key)
+    if not entry:
+        return False
+    f = C.ALL_MODELS_DIR / entry["file"]
+    return f.exists() and f.stat().st_size / 1e6 > HEAVY_MB
+
+
 @lru_cache(maxsize=1)
 def load_registry() -> dict:
     path = C.REGISTRY_FILE
@@ -196,6 +213,11 @@ def predict_proba_frame(df: pd.DataFrame, task: str = "binary", key: str | None 
     demandé parmi ceux comparés (models/all/).
     """
     reg = load_registry()
+    if LIGHT:
+        if key is None and (profile != "full" or task == "multiclass"):
+            key = reg["best"][profile][task]
+        if key is not None and is_heavy(task, key, profile):
+            key = LIGHT_FALLBACK
     if key is None and profile == "full":
         model, meta = load_deployed(task)
         classes = meta["classes"]

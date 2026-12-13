@@ -1,0 +1,17 @@
+# docker compose up --build   ->   http://localhost:5000
+services:
+  nids:
+    build: .
+    image: nids-unsw
+    ports:
+      - "5000:5000"
+    environment:
+      # Laisser vide = assistant hors-ligne ; renseigner pour activer le mode IA.
+      - GROQ_API_KEY=${GROQ_API_KEY:-}            # assistant IA via Groq (prioritaire, offre gratuite)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    volumes:
+      - nids-history:/app/data/app      # base SQLite de l'historique : conservée entre deux redémarrages
+    restart: unless-stopped
+
+volumes:
+  nids-history:

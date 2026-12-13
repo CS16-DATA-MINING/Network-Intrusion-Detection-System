@@ -1,0 +1,17 @@
+.git
+**/__pycache__
+.pytest_cache
+data/raw
+data/interim/legacy
+data/.complete
+notebooks
+docs
+zips
+zips.zip
+Firewall-Traffic-Analyzer
+DM_PROJECT
+*.pdf
+*.png
+reports/metrics/*.log
+tests
+.env

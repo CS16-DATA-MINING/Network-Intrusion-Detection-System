@@ -51,3 +51,10 @@ files_sizes.csv
 
 # --- Ancienne EDA (déjà dans l'historique Git) ---
 notebooks/archive/
+
+# --- Base SQLite locale de l'historique (créée par l'application) ---
+data/app/
+
+# --- Documents de référence externes (non livrables) ---
+DM_PROJECT/
+Firewall-Traffic-Analyzer/

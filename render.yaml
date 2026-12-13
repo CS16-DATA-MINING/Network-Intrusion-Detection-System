@@ -1,0 +1,20 @@
+# Blueprint Render (offre gratuite : 512 Mo de RAM, 0,1 CPU, mise en veille après 15 min sans trafic).
+# Les données et artefacts (data/interim, data/processed, une partie de models/) ne sont pas sur GitHub :
+# Render déploie donc l'IMAGE Docker construite localement et poussée sur un registre (voir README, « Hébergement »).
+services:
+  - type: web
+    name: nids-unsw-nb15
+    runtime: image
+    image:
+      url: docker.io/VOTRE_COMPTE_DOCKERHUB/nids-unsw:latest   # à remplacer après « docker push »
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NIDS_LIGHT            # modèles légers : ~310 Mo de RAM au lieu de ~700 Mo
+        value: "1"
+      - key: NIDS_MAX_UPLOAD_MB    # limite les gros fichiers sur 512 Mo de RAM
+        value: "30"
+      - key: GROQ_API_KEY          # assistant en mode IA via Groq (prioritaire) ; laisser vide = hors-ligne
+        sync: false
+      - key: ANTHROPIC_API_KEY     # facultatif : assistant en mode IA (laisser vide = hors-ligne)
+        sync: false

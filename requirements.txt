@@ -7,6 +7,7 @@ xgboost==3.4.1
 joblib==1.6.0
 flask==3.1.3
 plotly==7.1.0          # fournit plotly.min.js servi localement (application hors-ligne)
+anthropic==2.14.0     # optionnel : assistant IA (actif seulement si ANTHROPIC_API_KEY est défini)
 matplotlib==3.11.2
 seaborn==0.13.2
 # notebooks

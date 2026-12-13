@@ -1,0 +1,15 @@
+# Dépendances minimales de l'APPLICATION (image Docker). Versions identiques à requirements.txt :
+# les modèles .joblib ne se rechargent correctement qu'avec ces versions exactes.
+numpy==2.5.4
+pandas==3.1.0
+scipy==1.18.1
+scikit-learn==1.9.1
+xgboost-cpu==3.4.1   # même module « xgboost », sans les bibliothèques CUDA (≈ 300 Mo de moins)
+joblib==1.6.0
+flask==3.1.3
+plotly==7.1.0
+matplotlib==3.11.2
+seaborn==0.13.2
+gunicorn==27.0.1
+# assistant IA optionnel (utilisé seulement si ANTHROPIC_API_KEY est défini)
+anthropic==2.14.0
