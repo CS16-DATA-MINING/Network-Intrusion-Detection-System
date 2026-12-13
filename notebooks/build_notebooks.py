@@ -245,7 +245,18 @@ norm = ST.normality_tests(train, num)
 display(norm[['feature', 'shapiro_W', 'shapiro_p_bh', 'dagostino_K2', 'skewness', 'normal_at_5pct']].round(4).head(15))
 print(f"Normalité rejetée (p_BH < 0,05) pour {(~norm.normal_at_5pct).sum()} / {norm.shapiro_p.notna().sum()} variables testées.")
 """),
-    md("**Conséquence :** aucune variable n'est normale → on utilise des tests **non paramétriques** (Mann-Whitney, Kruskal-Wallis, Spearman) et une transformation `log1p` + standardisation dans le prétraitement."),
+    md("""
+### 9.1 bis Égalité des variances — Brown-Forsythe
+*H₀ : la variable a la même variance dans les 10 catégories.* C'est la **seconde** hypothèse de l'ANOVA. Le test de
+Brown-Forsythe (Levene centré sur la **médiane**) reste valide quand les données ne sont pas normales. On tire au plus
+5 000 lignes par catégorie (classes déséquilibrées) et on corrige par Benjamini-Hochberg.
+"""),
+    code("""
+bf = ST.brown_forsythe(train, num, group='attack_cat')
+display(bf[['feature', 'W', 'p_bh', 'sd_ratio_max_min', 'equal_variances_rejected']].round(4).head(15))
+print(f"Égalité des variances rejetée (p_BH < 0,05) pour {bf.equal_variances_rejected.sum()} / {len(bf)} variables.")
+"""),
+    md("**Conséquence :** aucune variable n'est normale et les variances diffèrent entre catégories : les **deux** hypothèses de l'ANOVA tombent → on utilise des tests **non paramétriques** (Mann-Whitney, Kruskal-Wallis, Spearman) et une transformation `log1p` + standardisation dans le prétraitement."),
     md("""
 ### 9.2 Mann-Whitney U — numérique vs classe binaire
 *H₀ : les distributions normal / attaque sont identiques.* Alternative non paramétrique au test t (deux groupes
@@ -270,6 +281,16 @@ Généralisation non paramétrique de l'ANOVA à un facteur. Taille d'effet ε²
     code("""
 kw = ST.kruskal_wallis(train, num)
 display(kw.head(12).round(4))
+"""),
+    md("""
+### 9.3 bis — Post-hoc de Dunn
+Kruskal-Wallis dit seulement qu'**au moins une** catégorie diffère. Le test de Dunn compare les catégories **deux à deux**
+(rangs moyens, correction des ex-aequo) pour savoir lesquelles se distinguent ; p-valeurs corrigées par Benjamini-Hochberg.
+"""),
+    code("""
+dunn = pd.concat([ST.dunn_posthoc(train, f) for f in kw.feature.head(5)], ignore_index=True)
+print(f"{dunn.significant.sum()} / {len(dunn)} paires significatives (5 variables à plus fort effet)")
+display(dunn.head(15).round(4))
 """),
     md("""
 ### 9.4 Chi² d'indépendance + V de Cramér — catégoriel vs cible
@@ -622,7 +643,65 @@ ax.set_xlabel("Taille du train"); ax.set_ylabel('F1'); ax.legend(fontsize=8); ax
 V.save(fig, '03_learning_curves'); plt.show()
 """),
     md("""
-## 13. Conclusion
+## 13. Audits de robustesse
+
+Contrôles complémentaires calculés par `python -m src.run_robustness` (résultats dans `reports/metrics/robustness.json`,
+affichés aussi dans la page **Robustesse & audits** de l'application). Ils ne changent **ni** les modèles déployés **ni**
+leur sélection (faite sur la CV standard).
+
+### 13.1 Fuite potentielle : validation croisée par groupe
+Des flux distincts peuvent avoir **exactement les mêmes 39 features**. En CV standard, un même vecteur peut tomber à la
+fois dans les plis d'entraînement et de validation. `StratifiedGroupKFold` (groupe = empreinte des 39 features) l'interdit.
+On ré-évalue trois modèles avec **les mêmes hyperparamètres** : si les scores restent proches, la CV standard n'est pas
+gonflée par ces répétitions.
+"""),
+    code("""
+from src import run_robustness as RR
+rob_file = C.METRICS_DIR / 'robustness.json'
+rob = json.loads(rob_file.read_text(encoding='utf-8')) if rob_file.exists() else RR.main()
+lk = rob['leakage']; sm = lk['summary']
+print(f"Train : {sm['train_rows']:,} lignes, {sm['train_unique_vectors']:,} vecteurs distincts ; "
+      f"{sm['train_conflicting_groups']:,} vecteurs portent plusieurs catégories.")
+print(f"Lignes de validation déjà vues en entraînement : CV standard {sm['cv_val_pct_seen_standard']:.1%} "
+      f"-> CV par groupe {sm['cv_val_pct_seen_group']:.1%}")
+g = pd.DataFrame(lk['group_cv'])[['task', 'name', 'cv_standard_mean', 'cv_standard_std', 'cv_group_mean', 'cv_group_std', 'delta']]
+display(g.round(4))
+fig, ax = plt.subplots(figsize=(9, 3.8))
+lab = [f"{n} ({'bin.' if t == 'binary' else 'multi'})" for t, n in zip(g.task, g.name)]
+x = np.arange(len(g))
+ax.bar(x - 0.2, g.cv_standard_mean, 0.4, yerr=g.cv_standard_std, label='CV standard', color=V.SERIES[0])
+ax.bar(x + 0.2, g.cv_group_mean, 0.4, yerr=g.cv_group_std, label='CV par groupe', color=V.SERIES[2])
+ax.set_xticks(x, lab, rotation=15, ha='right'); ax.set_ylim(0.5, 1.01); ax.set_ylabel('F1 / F1-macro'); ax.legend()
+ax.set_title('CV standard vs CV par groupe (mêmes hyperparamètres)'); V.save(fig, '03_group_cv_audit'); plt.show()
+"""),
+    md("""
+### 13.2 Classes rares : pondération des classes
+Worms, Shellcode, Backdoor et Analysis sont peu représentées. On compare, en multi-classe, chaque modèle **sans** et
+**avec** pondération équilibrée (`class_weight='balanced'`, ou `sample_weight` pour XGBoost) : rappel des classes rares
+et F1-macro sur le jeu de test.
+"""),
+    code("""
+rc = pd.DataFrame(rob['rare_classes']['rows'])
+cols = ['name', 'weighting', 'f1_macro'] + [f'recall_{c}' for c in rob['rare_classes']['rare_classes']] + ['recall_rare_mean']
+display(rc[cols].round(3))
+print('Effectifs test :', rob['rare_classes']['test_support'])
+"""),
+    md("""
+### 13.3 Seuil de décision et latence de prédiction
+Balayage **descriptif** du seuil du modèle binaire déployé (le seuil reste 0,5 : le choisir sur le test serait une fuite),
+puis temps de prédiction de chaque modèle (médiane de 3 appels sur 1 000 flux, prétraitement compris) : pour un IDS, la
+vitesse compte autant que le F1.
+"""),
+    code("""
+ts = rob['threshold_scan']
+display(pd.DataFrame(ts['rows'])[['threshold', 'precision', 'recall', 'f1', 'fpr', 'false_positives', 'false_negatives']].iloc[::2].round(4))
+print(f"Seuil déployé 0,5 ; meilleur F1 descriptif {ts['best_f1']:.4f} au seuil {ts['best_threshold']}")
+lat = pd.DataFrame(rob['latency']['rows'])
+lat = lat[lat.profile == 'full'].pivot_table(index='name', columns='task', values='ms_per_1000_flows').sort_values('binary')
+display(lat.round(1))
+"""),
+    md("""
+## 14. Conclusion
 
 - Tous les modèles battent largement **Zero-R** (F1 = 0 : il ne détecte aucune attaque).
 - Les **ensembles d'arbres** (XGBoost, Random Forest, Extra Trees, HistGB, vote, stacking) dominent ; K-NN et
