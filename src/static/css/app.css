@@ -151,7 +151,11 @@ tr.clickable { cursor: pointer; }
 .step span { font-size: 11.5px; color: var(--muted); }
 .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; color: var(--text-2); margin: 10px 0; font-size: 13px; }
 .callout.warn { border-color: var(--warning); background: rgba(250, 178, 25, 0.08); }
-.drop { border: 2px dashed var(--border-strong); border-radius: var(--radius); padding: 26px; text-align: center; color: var(--text-2); cursor: pointer; transition: .15s; }
+.drop { display: block; width: 100%; border: 2px dashed var(--border-strong); border-radius: var(--radius); padding: 28px 20px; text-align: center; color: var(--text-2); cursor: pointer; transition: .15s; }
+.drop > div { margin: 2px 0; }
+.demo-row { margin-top: 14px; }
+.demo-row .hint { display: block; margin-bottom: 8px; }
+.demo-row .btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .drop.over, .drop:hover { border-color: var(--accent); background: var(--accent-soft); }
 .progress { display: flex; gap: 8px; margin-top: 12px; }
 .progress .ps { flex: 1; padding: 8px; border-radius: 7px; background: var(--surface-2); font-size: 12px; color: var(--muted); text-align: center; border: 1px solid var(--border); }
@@ -169,3 +173,46 @@ details summary { cursor: pointer; color: var(--text-2); }
 .contrib { display: grid; grid-template-columns: 150px 1fr 70px; gap: 8px; align-items: center; font-size: 12px; margin-bottom: 4px; }
 .contrib .bar { height: 12px; position: relative; background: transparent; }
 .contrib .bar span { position: absolute; top: 0; height: 100%; border-radius: 3px; }
+
+/* ------------------------------------------------------------- assistant (chat) */
+.chat-fab { position: fixed; right: 22px; bottom: 22px; width: 52px; height: 52px; border-radius: 50%; border: 0;
+  background: var(--accent); color: #fff; display: grid; place-items: center; cursor: pointer; z-index: 900;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .45); }
+.chat-fab svg { width: 24px; height: 24px; }
+.chat-fab:hover { filter: brightness(1.1); }
+.chat-panel { position: fixed; right: 22px; bottom: 22px; width: min(400px, calc(100vw - 32px)); height: min(560px, calc(100vh - 44px));
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; z-index: 901;
+  display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0, 0, 0, .55); }
+.chat-panel header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.chat-panel header .badge { margin-left: 8px; }
+.chat-x { background: none; border: 0; color: var(--text-2); font-size: 22px; cursor: pointer; line-height: 1; }
+.chat-log { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 88%; padding: 8px 11px; border-radius: 10px; font-size: 13.5px; line-height: 1.45; }
+.msg.user { align-self: flex-end; background: var(--accent-soft); color: var(--text); }
+.msg.bot { align-self: flex-start; background: var(--surface-2); color: var(--text-2); }
+.msg.bot b { color: var(--text); }
+.msg.typing { opacity: .6; }
+.chat-sugg { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
+.chat-sugg .chip { cursor: pointer; font-size: 12px; }
+#chat-form { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+#chat-form input { flex: 1; min-width: 0; }
+.chat-foot { font-size: 11px; color: var(--muted); padding: 0 14px 10px; }
+
+/* ------------------------------------------------------------- visite guidée */
+.tour-layer { position: fixed; inset: 0; background: rgba(0, 0, 0, .72); z-index: 950; }
+.tour-target { position: relative; z-index: 960 !important; box-shadow: 0 0 0 3px var(--accent), 0 0 0 9999px rgba(5, 8, 12, .0);
+  border-radius: var(--radius); background-color: var(--surface); }
+.chat-fab.tour-target { position: fixed; }
+.tour-box { position: fixed; z-index: 970; background: var(--surface-2); border: 1px solid var(--accent); border-radius: 12px;
+  padding: 16px 18px; box-shadow: 0 14px 40px rgba(0, 0, 0, .6); }
+.tour-box p { font-size: 13.5px; }
+.tour-count { font-size: 11px; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .05em; }
+.tour-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+.tour-link { display: inline-block; margin-bottom: 6px; color: var(--accent); }
+@media (max-width: 700px) { .tour-welcome { left: 12px !important; width: calc(100vw - 24px) !important; } }
+
+/* ------------------------------------------------------------- FAQ / limites */
+details.faq { border-top: 1px solid var(--border); padding: 10px 2px; }
+details.faq summary, details.limits summary { cursor: pointer; color: var(--text); font-weight: 600; }
+details.faq p { margin: 8px 0 0; }
+details.limits { padding: 10px 14px; }
