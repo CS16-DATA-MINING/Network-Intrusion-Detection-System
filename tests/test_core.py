@@ -120,3 +120,17 @@ def test_apriori_textbook_example():
     rules = AR.association_rules(freq, min_confidence=0.9)
     r = rules[(rules.antecedent == "bière") & (rules.consequent == "couches")].iloc[0]
     assert r.confidence == pytest.approx(1.0) and r.lift == pytest.approx(1.25)
+
+
+def test_dunn_posthoc_detects_shifted_group():
+    import numpy as np
+    import pandas as pd
+
+    from src.evaluation import statistical_tests as ST
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"x": np.r_[rng.normal(0, 1, 200), rng.normal(0, 1, 200), rng.normal(3, 1, 200)],
+                       "g": ["A"] * 200 + ["B"] * 200 + ["C"] * 200})
+    d = ST.dunn_posthoc(df, "x", "g").set_index(["group_a", "group_b"])
+    assert len(d) == 3
+    assert d.loc[("A", "C"), "significant"] and d.loc[("B", "C"), "significant"]
+    assert not d.loc[("A", "B"), "significant"]

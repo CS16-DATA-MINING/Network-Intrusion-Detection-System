@@ -7,6 +7,8 @@ Justification des choix (détaillée dans le rapport) :
   normale (alternative non paramétrique au test t) ; taille d'effet r rang-bisériale.
 * Kruskal-Wallis : même question pour les 10 catégories (alternative à l'ANOVA) ;
   taille d'effet epsilon².
+* Brown-Forsythe (Levene centré sur la médiane) : égalité des variances entre
+  groupes, seconde hypothèse de l'ANOVA (robuste à la non-normalité).
 * Chi² d'indépendance + V de Cramér : variables catégorielles (proto, state,
   service) vs cible.
 * Spearman : corrélations monotones robustes aux queues lourdes.
@@ -99,6 +101,64 @@ def kruskal_wallis(df: pd.DataFrame, cols, group: str = "attack_cat") -> pd.Data
     out["p_bh"] = benjamini_hochberg(out["p_value"].to_numpy())
     out["significant"] = out["p_bh"] < 0.05
     return out.sort_values("epsilon_sq", ascending=False).reset_index(drop=True)
+
+
+def brown_forsythe(df: pd.DataFrame, cols, group: str = "attack_cat", n_per_group: int | None = 5000,
+                   seed: int = 42) -> pd.DataFrame:
+    """Test de Brown-Forsythe (Levene centré sur la médiane) : H0 = mêmes variances dans tous les groupes.
+
+    Seconde hypothèse de l'ANOVA (avec la normalité) ; s'il est rejeté, l'ANOVA classique n'est pas valide
+    et le choix de Kruskal-Wallis est confirmé. Sous-échantillonnage optionnel par groupe (classes déséquilibrées).
+    """
+    rng = np.random.default_rng(seed)
+    parts = []
+    for _, g in df.groupby(group):
+        if n_per_group and len(g) > n_per_group:
+            g = g.iloc[rng.choice(len(g), n_per_group, replace=False)]
+        parts.append(g)
+    rows = []
+    for c in cols:
+        samples = [pd.to_numeric(g[c], errors="coerce").dropna().to_numpy() for g in parts]
+        samples = [s for s in samples if len(s) > 1]
+        if len(samples) < 2 or all(np.ptp(s) == 0 for s in samples):
+            continue
+        w, p = stats.levene(*samples, center="median")
+        sd = [float(np.std(s, ddof=1)) for s in samples]
+        pos = [x for x in sd if x > 0]
+        rows.append({"feature": c, "W": float(w), "p_value": float(p),
+                     "sd_ratio_max_min": (max(pos) / min(pos)) if len(pos) >= 2 else np.nan})
+    out = pd.DataFrame(rows)
+    out["p_bh"] = benjamini_hochberg(out["p_value"].to_numpy())
+    out["equal_variances_rejected"] = out["p_bh"] < 0.05
+    return out.sort_values("W", ascending=False).reset_index(drop=True)
+
+
+def dunn_posthoc(df: pd.DataFrame, col: str, group: str = "attack_cat") -> pd.DataFrame:
+    """Test post-hoc de Dunn (comparaisons par paires après un Kruskal-Wallis significatif).
+
+    z = (R̄_i − R̄_j) / sqrt(σ² · (1/n_i + 1/n_j)), avec σ² = N(N+1)/12 − Σ(t³ − t) / (12(N − 1))
+    (correction des ex-aequo). p-valeurs bilatérales corrigées par Benjamini-Hochberg sur les paires.
+    """
+    d = df[[col, group]].copy()
+    d[col] = pd.to_numeric(d[col], errors="coerce")
+    d = d.dropna()
+    n = len(d)
+    d["rank"] = stats.rankdata(d[col])
+    ties = d[col].value_counts().to_numpy(dtype=float)
+    sigma2 = n * (n + 1) / 12 - (ties ** 3 - ties).sum() / (12 * (n - 1))
+    g = d.groupby(group)["rank"].agg(["mean", "size"])
+    rows = []
+    names = list(g.index)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            se = np.sqrt(sigma2 * (1 / g.loc[a, "size"] + 1 / g.loc[b, "size"]))
+            z = (g.loc[a, "mean"] - g.loc[b, "mean"]) / se if se > 0 else 0.0
+            rows.append({"feature": col, "group_a": a, "group_b": b, "z": z,
+                         "p_value": 2 * stats.norm.sf(abs(z))})
+    out = pd.DataFrame(rows)
+    out["p_bh"] = benjamini_hochberg(out["p_value"].to_numpy())
+    out["significant"] = out["p_bh"] < 0.05
+    return out.sort_values("z", key=np.abs, ascending=False).reset_index(drop=True)
 
 
 def chi2_tests(df: pd.DataFrame, cols, target: str = "label", min_count: int = 5) -> pd.DataFrame:
