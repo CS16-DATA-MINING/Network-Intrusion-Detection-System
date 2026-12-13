@@ -35,6 +35,7 @@ reg = J(C.REGISTRY_FILE)
 an = J(C.METRICS_DIR / "analysis.json")
 un = J(C.METRICS_DIR / "unsupervised.json")
 meta = J(C.SPLIT_META_FILE)
+rob = J(C.METRICS_DIR / "robustness.json")      # python -m src.run_robustness
 
 
 def T(name):
@@ -81,7 +82,8 @@ TAB_N = [0]
 
 def fig(name, caption, width="100%"):
     from src.visualization import figure_dir
-    p = figure_dir(name) / f"{name}.png"
+    folder = C.FIGURES_DIR / "app" if name.startswith("app_") else figure_dir(name)   # captures : scripts/capture_screenshots.py
+    p = folder / f"{name}.png"
     if not p.exists():
         return f'<p class="missing">[figure manquante : {name}]</p>'
     FIG_N[0] += 1
@@ -102,6 +104,62 @@ def metrics(task, profile="full"):
 def best_row(task, profile="full"):
     m = metrics(task, profile)
     return m[m.key == reg["best"][profile][task]].iloc[0]
+
+
+def robustness_section() -> str:
+    """Section « Audits de robustesse » (vide si python -m src.run_robustness n'a pas été lancé)."""
+    lk, rc, th, lt = rob.get("leakage"), rob.get("rare_classes"), rob.get("threshold_scan"), rob.get("latency")
+    if not lk:
+        return ""
+    sm = lk["summary"]
+    g = pd.DataFrame(lk["group_cv"])
+    g["task"] = g["task"].map({"binary": "binaire (F1)", "multiclass": "multi-classe (F1-macro)"})
+    g["delta"] = g["delta"] * 100
+    worst = g["delta"].abs().max()
+    if worst < 2:
+        interp = (f"Les écarts ne dépassent pas {num(worst, 2)} point(s) : la CV standard n'est pas gonflée par les vecteurs répétés.")
+        if (g["delta"] > 0).all():
+            interp += (" Le score par groupe est même légèrement supérieur : ces vecteurs portent des étiquettes contradictoires, "
+                       "et les regrouper d'un seul côté retire de la validation des erreurs inévitables.")
+    else:
+        interp = (f"L'écart atteint {num(worst, 2)} points pour au moins un modèle : les vecteurs répétés influencent la CV "
+                  "standard, dont les scores doivent être lus comme légèrement optimistes.")
+    out = [f"""<section><h2>Audits de robustesse du protocole</h2>
+<p>Ces contrôles (<code>python -m src.run_robustness</code>, page « Robustesse & audits » de l'application) vérifient que les
+résultats précédents ne sont pas des artefacts du protocole. Ils ne modifient ni les modèles déployés ni leur sélection.</p>
+<h3>Fuite potentielle : validation croisée par groupe</h3>
+<p>Après suppression des doublons exacts, {num(sm['train_repeated_vector_groups'])} vecteurs de features apparaissent encore plusieurs
+fois dans le jeu d'entraînement ({num(sm['train_rows_in_repeated_vectors'])} lignes), tous avec des catégories différentes. En validation
+croisée standard, {pct(sm['cv_val_pct_seen_standard'], 1)} des lignes de validation ont ainsi un vecteur déjà vu à l'entraînement, ce
+qui pourrait gonfler les scores (Kaufman et al., 2012). Une validation croisée <b>par groupe</b> (<code>StratifiedGroupKFold</code>,
+groupe = empreinte des 39 features) supprime ce recouvrement ({pct(sm['cv_val_pct_seen_group'], 1)}). Avec les mêmes hyperparamètres :</p>
+{cap("Validation croisée standard vs par groupe (5 plis, " + num(lk['cv_rows']) + " flux)")}
+{table(g, {"name": "Modèle", "task": "Tâche", "cv_standard_mean": "CV standard", "cv_group_mean": "CV par groupe", "delta": "Écart (points)"}, {"delta": lambda v: f"{v:+.2f}".replace(".", ",")}, small=True)}
+{fig("03_group_cv_audit", "Scores de validation croisée standard et par groupe (mêmes hyperparamètres).", "80%")}
+<p>{interp}</p>"""]
+    if rc:
+        r = pd.DataFrame(rc["rows"])
+        cols = {"name": "Modèle", "weighting": "Pondération", "f1_macro": "F1-macro"}
+        cols.update({f"recall_{c}": f"Rappel {c}" for c in rc["rare_classes"]})
+        sup = ", ".join(f"{c} {num(v)}" for c, v in rc["test_support"].items())
+        out.append(f"""<h3>Classes rares : pondération des classes</h3>
+<p>Effet d'une pondération équilibrée (<code>class_weight='balanced'</code>, ou <code>sample_weight</code> pour XGBoost) sur les
+classes minoritaires (He & Garcia, 2009), en multi-classe sur le jeu de test (effectifs : {sup}).</p>
+{cap("Effet de la pondération des classes sur les classes rares")}
+{table(r, cols, {k: 3 for k in cols if k not in ("name", "weighting")}, small=True)}""")
+    if th and lt:
+        lat = pd.DataFrame(lt["rows"])
+        lat = lat[lat.profile == "full"].pivot_table(index="name", columns="task", values="ms_per_1000_flows").reset_index()
+        lat = lat.sort_values("binary")
+        out.append(f"""<h3>Seuil de décision et latence de prédiction</h3>
+<p>Le balayage du seuil du modèle binaire déployé ({th['model']}) donne un F1 maximal de {num(th['best_f1'])} au seuil
+{num(th['best_threshold'], 2)}, contre {num(next(x['f1'] for x in th['rows'] if abs(x['threshold'] - 0.5) < 1e-9))} à 0,5 :
+l'écart est négligeable et le seuil déployé reste 0,5 (le choisir sur le test serait une fuite). Pour un IDS, la vitesse compte
+aussi : temps de prédiction médian pour {num(lt['n_flows'])} flux, prétraitement compris.</p>
+{cap("Latence de prédiction (ms pour 1 000 flux, profil complet)")}
+{table(lat, {"name": "Modèle", "binary": "Binaire", "multiclass": "Multi-classe"}, {"binary": 1, "multiclass": 1}, small=True)}""")
+    out.append("</section>")
+    return "\n".join(out)
 
 
 def build() -> str:
@@ -330,6 +388,13 @@ d'effet <b>r = 1 − 2U/(n₁n₂)</b> (rang-bisériale). <b>{eda.get('mw_signif
 <p>Généralisation non paramétrique de l'ANOVA à un facteur ; taille d'effet ε² = (H − k + 1)/(n − k).
 <b>{eda.get('kw_significant', '—')} / {eda.get('kw_total', '—')}</b> variables diffèrent significativement entre catégories ;
 les plus fortes : {", ".join(f"<code>{f}</code> (ε² = {e:.2f})".replace(".", ",") for f, e in zip(kw.feature.head(5), kw.epsilon_sq.head(5))) if len(kw) else ""}.</p>
+{('<h3>Égalité des variances : Brown-Forsythe</h3><p>H₀ : la variable a la même variance dans les 10 catégories. '
+  "C'est la seconde hypothèse de l'ANOVA ; le test de Brown-Forsythe (Levene centré sur la médiane) reste valide sans normalité "
+  "(Brown & Forsythe, 1974). Sur au plus 5 000 flux par catégorie, l'égalité est rejetée pour <b>"
+  + str(rob['brown_forsythe']['n_rejected_category']) + " / " + str(rob['brown_forsythe']['n_tests'])
+  + "</b> variables (et " + str(rob['brown_forsythe']['n_rejected_label']) + " / " + str(rob['brown_forsythe']['n_tests'])
+  + " entre normal et attaque) : les deux hypothèses de l'ANOVA tombent, ce qui confirme le choix de Kruskal-Wallis.</p>")
+  if rob.get('brown_forsythe') else ''}
 <h3>χ² d'indépendance et V de Cramér (catégoriel vs cible)</h3>
 <p>H₀ : indépendance. Pour respecter la condition des effectifs théoriques (≥ 5 dans chaque case), les modalités
 trop rares compte tenu de la plus petite classe (Worms) sont regroupées dans une modalité « autre » ; le V de Cramér √(χ²/(n·(min(r,c) − 1))) mesure la force de l'association.</p>
@@ -454,6 +519,7 @@ ce qui relativise les écarts de quelques millièmes.</p>
 {fig("03_learning_curves", "Courbes d'apprentissage (F1 en CV 5 plis).", "75%")}
 <p>Abaisser le seuil augmente le rappel au prix de fausses alertes : l'application expose ce seuil à l'analyste. Les courbes
 d'apprentissage montrent un écart train/validation faible pour les ensembles : ajouter des données apporterait peu.</p></section>""")
+    a(robustness_section())
     # ------------------------------------------------------------------ 11
     a(f"""<section><h2>Importance des variables et explicabilité</h2>
 <p>Cinq méthodes sont comparées : réduction d'impureté de Gini (Random Forest), gain moyen (XGBoost), valeurs de Shapley
@@ -513,9 +579,10 @@ fréquents (support ≥ 3 %) et {un.get('n_rules', '—')} règles de confiance 
 <p>Ces règles confirment l'EDA (TTL, état, service DNS et rafales de connexions pour Generic) sous une forme directement
 lisible par un analyste sécurité.</p></section>""")
     # ------------------------------------------------------------------ 14
-    a("""<section><h2>Application web</h2>
+    from src.app import PAGES
+    a(f"""<section><h2>Application web</h2>
 <p>L'application Flask (<code>src/app.py</code>, logique dans <code>src/services.py</code>) fonctionne entièrement en local,
-y compris hors-ligne (Plotly.js est servi depuis le paquet Python installé). Elle comprend onze pages :</p>
+y compris hors-ligne (Plotly.js est servi depuis le paquet Python installé). Elle comprend {len(PAGES)} pages, dont :</p>
 <ul>
 <li><b>Dashboard EDA</b> : statistiques descriptives, valeurs manquantes (brut et nettoyé), histogrammes avec KDE, fréquences
 catégorielles, matrice de corrélation Spearman/Pearson, boîtes à moustaches et nuage de points, avec <b>filtres temps réel</b>
@@ -530,7 +597,13 @@ suspectes, détail et explication de chaque flux, export CSV, évaluation lorsqu
 </ul>
 <p>Les erreurs sont gérées explicitement (fichier vide, format non supporté, feature manquante, fichier trop volumineux).
 Une suite de tests <code>pytest</code> couvre l'extracteur, le prétraitement, les algorithmes implémentés (PAM, DIANA, Apriori,
-Benjamini-Hochberg) et chaque page et route de l'application.</p></section>""")
+Benjamini-Hochberg) et chaque page et route de l'application ; sans les vrais modèles (intégration continue), elle s'exécute
+sur des modèles « jouets » construits à la volée au lieu d'être ignorée.</p>
+<p>Captures d'écran (<code>python scripts/capture_screenshots.py</code>) :</p>
+{fig("app_index", "Page d'accueil : chiffres clés et meilleurs modèles.")}
+{fig("app_predict", "Prédiction temps réel d'un flux, avec explication.")}
+{fig("app_pcap", "Analyse d'une capture réseau (PCAP).")}
+{fig("app_robustness", "Page « Robustesse & audits ».")}</section>""")
     # ------------------------------------------------------------------ 15
     a(f"""<section><h2>Discussion et limites</h2>
 <ul>
@@ -567,6 +640,10 @@ rend le modèle réellement utilisable sur des captures, ce que démontre l'appl
 <li>J. Bergstra, Y. Bengio. Random search for hyper-parameter optimization. <i>JMLR</i>, 13, 2012.</li>
 <li>F. T. Liu, K. M. Ting, Z.-H. Zhou. Isolation Forest. <i>ICDM</i>, 2008.</li>
 <li>F. Pedregosa et al. Scikit-learn: machine learning in Python. <i>JMLR</i>, 12, 2011.</li>
+<li>H. Levene. Robust tests for equality of variances. In <i>Contributions to Probability and Statistics</i>, Stanford University Press, 1960.</li>
+<li>M. B. Brown, A. B. Forsythe. Robust tests for the equality of variances. <i>Journal of the American Statistical Association</i>, 69(346), 1974.</li>
+<li>S. Kaufman, S. Rosset, C. Perlich, O. Stitelman. Leakage in data mining: formulation, detection, and avoidance. <i>ACM TKDD</i>, 6(4), 2012.</li>
+<li>H. He, E. A. Garcia. Learning from imbalanced data. <i>IEEE Transactions on Knowledge and Data Engineering</i>, 21(9), 2009.</li>
 </ol></section>""")
     # annexe hyperparamètres
     hp = []
@@ -579,7 +656,8 @@ rend le modèle réellement utilisable sur des captures, ce que démontre l'appl
 <h2 class="nonum">Annexe B — Reproductibilité</h2>
 <p>Versions : {", ".join(f"{k} {v}" for k, v in reg.get("versions", {}).items())}. Graine aléatoire : 42. Commandes :
 <code>python -m src.prepare_data</code> → notebooks 01 à 07 dans l'ordre (l'entraînement est réalisé dans le notebook 03 ;
-équivalent sans Jupyter : <code>python scripts/train.py</code>) → <code>python scripts/build_report.py</code>.
+équivalent sans Jupyter : <code>python scripts/train.py</code>) → <code>python -m src.run_robustness</code> →
+<code>python scripts/capture_screenshots.py</code> → <code>python scripts/build_report.py</code>.
 Modèles déployés : <code>models/binaire/</code> et <code>models/multiclasse/</code> (pipeline.joblib + metadata.json). Tests : <code>python -m pytest</code>.</p></section>""")
     return "\n".join(S)
 
