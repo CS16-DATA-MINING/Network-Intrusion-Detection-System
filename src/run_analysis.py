@@ -49,6 +49,9 @@ def eda_statistics(train: pd.DataFrame) -> dict:
     mw.to_csv(C.METRICS_DIR / "stat_mann_whitney.csv", index=False)
     kw = ST.kruskal_wallis(train, num)
     kw.to_csv(C.METRICS_DIR / "stat_kruskal_wallis.csv", index=False)
+    # post-hoc de Dunn : QUELLES catégories diffèrent, pour les 5 variables à plus fort effet ε²
+    dunn = pd.concat([ST.dunn_posthoc(train, f) for f in kw["feature"].head(5)], ignore_index=True)
+    dunn.to_csv(C.METRICS_DIR / "stat_dunn_posthoc.csv", index=False)
     chi = pd.concat([ST.chi2_tests(train, C.CATEGORICAL_FEATURES, "label"),
                      ST.chi2_tests(train, C.CATEGORICAL_FEATURES, "attack_cat")])
     chi.to_csv(C.METRICS_DIR / "stat_chi2.csv", index=False)
@@ -61,6 +64,7 @@ def eda_statistics(train: pd.DataFrame) -> dict:
                 "n_tests_normality": int(norm["shapiro_p"].notna().sum()),
                 "mw_significant": int(mw["significant"].sum()), "mw_total": int(len(mw)),
                 "kw_significant": int(kw["significant"].sum()), "kw_total": int(len(kw)),
+                "dunn_significant": int(dunn["significant"].sum()), "dunn_total": int(len(dunn)),
                 "top_mw": mw.head(10)[["feature", "rank_biserial_r", "p_bh"]].to_dict(orient="records"),
                 "chi2": chi.to_dict(orient="records")})
     return out
@@ -300,6 +304,26 @@ def replay_fidelity() -> list[dict]:
     return fid.to_dict(orient="records")
 
 
+def tree_rules(train: pd.DataFrame, test: pd.DataFrame, depth: int = 3) -> dict:
+    """Arbre de décision PEU profond, ajusté pour l'interprétation (pas pour la performance) :
+    ses règles « si … alors … » se lisent directement (export_text)."""
+    from sklearn.metrics import f1_score
+    from sklearn.pipeline import Pipeline
+    from sklearn.tree import DecisionTreeClassifier, export_text
+
+    from src.preprocessing import build_preprocessor, feature_frame
+    pipe = Pipeline([("prep", build_preprocessor(scaler="none")),
+                     ("clf", DecisionTreeClassifier(max_depth=depth, random_state=RS))])
+    pipe.fit(feature_frame(train), train[C.TARGET_BINARY])
+    names = [str(n) for n in pipe[:-1].get_feature_names_out()]
+    text = export_text(pipe[-1], feature_names=names, class_names=["Normal", "Attaque"], decimals=3)
+    f1 = float(f1_score(test[C.TARGET_BINARY], pipe.predict(feature_frame(test))))
+    (C.METRICS_DIR / f"decision_tree_rules_depth{depth}.txt").write_text(text, encoding="utf-8")
+    print(text)
+    return {"depth": depth, "rules": text, "f1_test": f1,
+            "note": "Seuils exprimés après imputation et log1p des variables très asymétriques."}
+
+
 def main():
     t0 = time.time()
     train = pd.read_csv(C.TRAIN_FILE, low_memory=False)
@@ -314,6 +338,7 @@ def main():
     print("6) Fidélité extracteur");          out["fidelity"] = extractor_fidelity().to_dict(orient="records")
     print("7) PCAP bout-en-bout");            out["pcap_e2e"] = pcap_end_to_end()
     print("8) Fidélité aller-retour (rejeu)"); out["replay_fidelity"] = replay_fidelity()
+    print("9) Règles d'un arbre peu profond"); out["tree_rules"] = tree_rules(train, test)
     out["elapsed_s"] = round(time.time() - t0, 1)
     (C.METRICS_DIR / "analysis.json").write_text(json.dumps(out, default=float, ensure_ascii=False),
                                                  encoding="utf-8")

@@ -13,7 +13,7 @@
 </div>
 
 <div class="card">
-  <div class="card-head"><h2>Tableau comparatif multicritère (jeu de test)</h2><span class="hint">★ critère de sélection : moyenne sur 5 plis communs à tous les modèles · ligne surlignée = modèle déployé</span></div>
+  <div class="card-head"><h2>Tableau comparatif multicritère (jeu de test)</h2><span class="hint">Critère de sélection : moyenne sur 5 plis communs à tous les modèles · ligne surlignée = modèle déployé</span></div>
   <div id="t_cmp"></div>
 </div>
 
@@ -35,6 +35,8 @@
   <div class="card">
     <div class="card-head"><h2>Hyperparamètres : résultats de la recherche (CV)</h2><select id="cv_model"></select></div>
     <div id="best_params" class="hint"></div>
+    <div class="filters" style="margin:6px 0"><div class="field"><label>Courbe de validation : hyperparamètre</label><select id="vc_param"></select></div></div>
+    <div id="c_vc" class="chart short"></div>
     <div id="t_cv"></div>
   </div>
 </div>
@@ -93,11 +95,11 @@
   function render() {
     const rows = D.rows, m = main();
     const cols = task === 'binary'
-      ? [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs ★', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
+      ? [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs (critère)', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
          { key: 'accuracy', label: 'Accuracy', fmt: 4 }, { key: 'precision', label: 'Précision', fmt: 4 }, { key: 'recall', label: 'Rappel', fmt: 4 }, { key: 'f1', label: 'F1', fmt: 4 },
          { key: 'roc_auc', label: 'ROC-AUC', fmt: 4 }, { key: 'pr_auc', label: 'PR-AUC', fmt: 4 }, { key: 'mcc', label: 'MCC', fmt: 4 }, { key: 'false_alarm_rate', label: 'FPR', fmt: 4 },
          { key: 'n_configs', label: 'Config. testées' }, { key: 'fit_time_s', label: 'Fit (s)', fmt: 1 }]
-      : [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs ★', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
+      : [{ key: 'model', label: 'Modèle' }, { key: 'family', label: 'Famille' }, { key: 'cv_common_mean', label: 'CV plis communs (critère)', fmt: 4 }, { key: 'cv_mean', label: 'CV recherche', fmt: 4 },
          { key: 'accuracy', label: 'Accuracy', fmt: 4 }, { key: 'balanced_accuracy', label: 'Acc. équilibrée', fmt: 4 }, { key: 'precision_macro', label: 'Préc. macro', fmt: 4 },
          { key: 'recall_macro', label: 'Rappel macro', fmt: 4 }, { key: 'f1_macro', label: 'F1-macro', fmt: 4 }, { key: 'f1_weighted', label: 'F1 pondéré', fmt: 4 },
          { key: 'roc_auc_ovr', label: 'ROC-AUC OvR', fmt: 4 }, { key: 'mcc', label: 'MCC', fmt: 4 }, { key: 'n_configs', label: 'Config.' }, { key: 'fit_time_s', label: 'Fit (s)', fmt: 1 }];
@@ -107,7 +109,19 @@
     const metr = task === 'binary' ? [['f1', 'F1'], ['recall', 'Rappel'], ['precision', 'Précision'], ['roc_auc', 'ROC-AUC']]
                                    : [['f1_macro', 'F1-macro'], ['recall_macro', 'Rappel macro'], ['accuracy', 'Accuracy'], ['roc_auc_ovr', 'ROC-AUC OvR']];
     NIDS.plot('c_bars', metr.map(([k, l], i) => ({ type: 'bar', name: l, y: names, x: sorted.map((r) => r[k]), orientation: 'h', marker: { color: NIDS.SERIES[i] }, hovertemplate: `%{y}<br>${l} = %{x:.4f}<extra></extra>` })),
-      { barmode: 'group', bargap: 0.2, yaxis: { autorange: 'reversed' }, xaxis: { range: [Math.max(0, Math.min(...sorted.filter((r) => r.key !== 'zero_r').map((r) => r[m])) - 0.15), 1.0] }, margin: { l: 190 } });
+      (() => {
+        // axe resserré sur les bons modèles : les scores hors échelle (Zero-R) sont écrits en clair
+        const x0 = Math.max(0, Math.min(...sorted.filter((r) => r.key !== 'zero_r').map((r) => r[m])) - 0.15);
+        const off = sorted.filter((r) => metr.some(([k]) => (r[k] ?? 0) < x0));
+        const h = Math.max(440, 110 + names.length * 34);
+        document.getElementById('c_bars').style.height = h + 'px';
+        return { barmode: 'group', bargap: 0.2, height: h,
+          yaxis: { autorange: 'reversed' }, xaxis: { range: [x0, 1.0] }, margin: { l: 190, t: 30, b: 70 },
+          legend: { orientation: 'h', x: 0, y: -0.04, yanchor: 'top' },
+          annotations: off.map((r) => ({ x: x0, y: r.model, xanchor: 'left', showarrow: false, font: { size: 11, color: '#898781' },
+            text: ' hors échelle (' + metr[0][1] + ' = ' + (r[metr[0][0]] ?? 0).toFixed(2).replace('.', ',') + ')',
+            hovertext: metr.map(([k, l]) => l + ' = ' + (r[k] ?? 0).toFixed(4)).join('<br>') })) };
+      })());
     NIDS.plot('c_cv', [
       { type: 'scatter', mode: 'markers', name: 'CV plis communs (5)', y: names, x: sorted.map((r) => r.cv_common_mean ?? r.cv_mean), error_x: { type: 'data', array: sorted.map((r) => r.cv_common_std ?? r.cv_std), color: NIDS.SERIES[0] }, marker: { color: NIDS.SERIES[0], size: 9 } },
       { type: 'scatter', mode: 'markers', name: 'Test', y: names, x: sorted.map((r) => r[m]), marker: { color: NIDS.SERIES[1], size: 9, symbol: 'diamond' } },
@@ -180,6 +194,19 @@
     const cols = Object.keys(t[0]).filter((c) => c.startsWith('param_') || c.startsWith('mean_test') || c.startsWith('rank_test_' + main()) || c === 'mean_fit_time')
       .map((c) => ({ key: c, label: c.replace('param_clf__', '').replace('mean_test_', 'CV ').replace('rank_test_', 'rang ').replace('mean_fit_time', 'fit (s)'), fmt: 4 }));
     NIDS.table('t_cv', t, cols, { maxHeight: '360px' });
+    drawVC(true);
+  }
+  function drawVC(reset) {
+    const vc = (D.validation_curves || {})[$('cv_model').value] || {};
+    const params = Object.keys(vc);
+    if (reset) $('vc_param').innerHTML = params.map((p) => `<option>${p}</option>`).join('');
+    const p = $('vc_param').value;
+    if (!p || !vc[p]) { Plotly.purge('c_vc'); return; }
+    const pts = vc[p];
+    NIDS.plot('c_vc', [{ type: 'scatter', mode: 'lines+markers', x: pts.map((r) => r.value), y: pts.map((r) => r.mean),
+      error_y: { type: 'data', array: pts.map((r) => r.std), visible: true, color: '#898781' }, line: { color: NIDS.SERIES[0], width: 2 },
+      hovertemplate: p + ' = %{x}<br>CV %{y:.4f}<extra></extra>' }],
+      { xaxis: { title: p, type: 'category' }, yaxis: { title: 'Score CV moyen (± écart-type)' } });
   }
   function drawThr() {
     const c = D.curves[$('thr_model').value];
@@ -191,6 +218,7 @@
   }
   $('cm_model').addEventListener('change', drawCM);
   $('cv_model').addEventListener('change', drawCV);
+  $('vc_param').addEventListener('change', () => drawVC(false));
   $('thr_model').addEventListener('change', drawThr);
   load();
 })();

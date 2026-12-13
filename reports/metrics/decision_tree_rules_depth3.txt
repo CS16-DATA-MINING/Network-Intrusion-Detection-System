@@ -1,0 +1,19 @@
+|--- sttl <= 61.000
+|   |--- sintpkt <= 0.000
+|   |   |--- byte_ratio <= 3.981
+|   |   |   |--- class: Normal
+|   |   |--- byte_ratio >  3.981
+|   |   |   |--- class: Attaque
+|   |--- sintpkt >  0.000
+|   |   |--- class: Normal
+|--- sttl >  61.000
+|   |--- ct_state_ttl <= 0.500
+|   |   |--- state_con <= 0.500
+|   |   |   |--- class: Normal
+|   |   |--- state_con >  0.500
+|   |   |   |--- class: Attaque
+|   |--- ct_state_ttl >  0.500
+|   |   |--- state_con <= 0.500
+|   |   |   |--- class: Attaque
+|   |   |--- state_con >  0.500
+|   |   |   |--- class: Normal

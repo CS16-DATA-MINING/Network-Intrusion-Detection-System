@@ -21,11 +21,23 @@
     <div id="c_abl" class="chart"></div><div id="t_abl"></div>
     <p class="hint">On retire un groupe entier, on ré-entraîne XGBoost (mêmes hyperparamètres) et on mesure la variation de F1 sur le test. Le groupe TTL illustre l'artefact du banc de test.</p></div>
 </div>
+<div class="card section hidden" id="tree_card">
+  <div class="card-head"><h2>Règles lisibles : arbre de décision de profondeur 3</h2><span class="badge muted" id="tree_f1"></span></div>
+  <p class="hint">Un arbre volontairement très peu profond (critère de Gini) n'est pas le meilleur modèle, mais ses règles « si … alors … »
+    montrent comment les variables séparent le trafic normal des attaques. <span id="tree_note"></span></p>
+  <pre class="mono" id="tree_rules" style="white-space:pre;overflow-x:auto;margin:0"></pre>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
 (async () => {
   const d = await NIDS.get('/api/importance');
+  if (d.tree_rules) {
+    document.getElementById('tree_card').classList.remove('hidden');
+    document.getElementById('tree_rules').textContent = d.tree_rules.rules;
+    document.getElementById('tree_f1').textContent = 'F1 attaque (test) : ' + NIDS.pct(d.tree_rules.f1_test, 2);
+    document.getElementById('tree_note').textContent = d.tree_rules.note || '';
+  }
   const $ = (id) => document.getElementById(id);
   const labels = { mean_rank: 'Rang moyen', shap_xgboost: 'SHAP moyen |φ|', permutation_best: 'Permutation (Δ F1)', impurity_rf: 'Impureté Gini', gain_xgboost: 'Gain XGBoost', mutual_info: 'Information mutuelle' };
   function draw() {
