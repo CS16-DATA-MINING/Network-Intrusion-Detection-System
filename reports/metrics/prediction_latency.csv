@@ -1,0 +1,42 @@
+profile,task,key,name,ms_per_1000_flows,load_s,size_mb
+full,binary,multinomial_nb,Naïve Bayes multinomial,30.486800002108794,0.009313800001109485,0.006163
+full,binary,logistic_regression,Régression logistique,33.21449999930337,0.009852099996351171,0.005297
+full,binary,bernoulli_nb,Naïve Bayes de Bernoulli,34.59170000132872,0.011536600002727937,0.006051
+full,binary,decision_tree,Arbre de décision (CART),35.62120000424329,0.010802400000102352,0.006252
+full,binary,gaussian_nb,Naïve Bayes gaussien,36.08220000023721,0.009481200002483092,0.006577
+full,binary,zero_r,Zero-R (baseline),36.49969999969471,0.007845500003895722,0.004521
+full,binary,lda,Analyse discriminante linéaire,38.16270000243094,0.01540720000048168,0.007345
+full,binary,xgboost,XGBoost,41.15699999965727,0.08017069999914384,0.308232
+full,binary,hist_gb,Gradient Boosting (histogrammes),145.54320000024745,0.09524249999958556,0.278815
+full,binary,random_forest,Random Forest,171.6971000059857,0.2152799999967101,1.732672
+full,binary,extra_trees,Extra Trees,172.319500001322,0.3325256999960402,4.270527
+full,binary,adaboost,AdaBoost,217.31279999949038,0.13235400000121444,0.054688
+full,binary,voting,Vote souple (RF+ET+XGB),318.88469999830704,0.573470900002576,6.301183
+full,binary,stacking,Stacking (RF+ET+XGB → LR),323.9008000018657,0.5940895000021555,6.299643
+full,binary,svm,SVM (SVC),376.03690000105416,0.013984199998958502,0.150131
+full,binary,knn,K-NN,858.9868999988539,0.4028441999980714,8.847872
+full,multiclass,zero_r,Zero-R (baseline),33.11490000487538,0.008921599997847807,0.004596
+full,multiclass,bernoulli_nb,Naïve Bayes de Bernoulli,37.79020000365563,0.009508700000878889,0.010408
+full,multiclass,multinomial_nb,Naïve Bayes multinomial,38.603799999691546,0.009777900006156415,0.012189
+full,multiclass,logistic_regression,Régression logistique,39.796500001102686,0.007803500004229136,0.010792
+full,multiclass,decision_tree,Arbre de décision (CART),42.61660000338452,0.010783999998238869,0.038405
+full,multiclass,gaussian_nb,Naïve Bayes gaussien,45.3743999969447,0.008086900001217145,0.013251
+full,multiclass,xgboost,XGBoost,90.11479999753647,0.34059989999514073,2.377695
+full,multiclass,random_forest,Random Forest,168.79759999574162,0.7698144999958458,10.119571
+full,multiclass,extra_trees,Extra Trees,194.32729999971343,2.744200000001001,50.501749
+full,multiclass,voting,Vote souple (RF+ET+XGB),380.1210000019637,3.9295380000039586,62.991641
+full,multiclass,stacking,Stacking (RF+ET+XGB → LR),388.5024000046542,3.4911850999997114,62.988772
+full,multiclass,hist_gb,Gradient Boosting (histogrammes),428.89219999779016,0.5214151000036509,1.665525
+full,multiclass,knn,K-NN,2730.043999996269,0.4021246999982395,8.865343
+portable,binary,gaussian_nb,Naïve Bayes gaussien,22.799899998062756,0.010594599996693432,0.006413
+portable,binary,decision_tree,Arbre de décision (CART),32.335000003513414,0.008396099998208228,0.012395
+portable,binary,zero_r,Zero-R (baseline),35.61199999967357,0.008566899996367283,0.004458
+portable,binary,xgboost,XGBoost,58.52259999664966,0.15085069999622647,0.989664
+portable,binary,random_forest,Random Forest,158.18939999735449,0.3407422000018414,4.244846
+portable,binary,knn,K-NN,2701.4760000020033,0.3437959000002593,8.642415
+portable,multiclass,decision_tree,Arbre de décision (CART),37.7537999956985,0.008854699997755233,0.022156
+portable,multiclass,zero_r,Zero-R (baseline),39.165000001958106,0.012502199999289587,0.004535
+portable,multiclass,gaussian_nb,Naïve Bayes gaussien,63.68110000039451,0.012600199996086303,0.012717
+portable,multiclass,xgboost,XGBoost,84.8517000049469,0.26034310000250116,2.459564
+portable,multiclass,random_forest,Random Forest,197.61840000137454,2.0928134999994654,25.180414
+portable,multiclass,knn,K-NN,1974.743099999614,0.38150989999849116,8.659979
