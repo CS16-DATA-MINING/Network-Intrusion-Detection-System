@@ -171,28 +171,30 @@ Les notebooks sont générés par `notebooks/build_notebooks.py` et appellent le
 ## 3. Rôles des membres et matrice des contributions
 
 > Règle d'anonymat : uniquement les codes étudiants (aucun nom réel). Équipe de 5 membres.
+> Rôles alignés sur l'historique Git ; détail mesuré par `git blame` dans [docs/CONTRIBUTIONS_GIT.md](docs/CONTRIBUTIONS_GIT.md).
 
 | Code | Rôle | Responsabilités principales | Fichiers / notebooks |
 |---|---|---|---|
-| **CS16** (chef d'équipe) | Coordination, données & application | Organisation du dépôt, téléchargement et échantillonnage stratifié, nettoyage, split ; application web Flask et API REST | `src/prepare_data.py`, `scripts/download_data.py`, `src/app.py`, `src/services.py`, `src/templates/*`, `src/static/*` |
-| **CS10** | Extraction PCAP | Réimplémentation Argus / Bro-IDS, features additionnelles (Alg. 3.2–3.9), rejeu et test aller-retour, générateur de captures | `src/pcap/*`, `tests/test_pcap.py`, NB 07 |
-| **CS26** | EDA & statistiques | Visualisations, 6 familles de tests statistiques, prétraitement et encodage | `src/evaluation/statistical_tests.py`, `src/preprocessing.py`, `src/features.py`, NB 01–02 |
-| **CS27** | Modélisation & explicabilité | 15 modèles, optimisation CV 5 plis, évaluation, comparaison statistique, importance des variables, SHAP | `src/models.py`, `src/train.py`, `src/evaluate.py`, `src/evaluation/explain.py`, `src/run_analysis.py`, NB 03 et 06 |
-| **RSD07** | Non supervisé & rapport | Clustering (K-Means, PAM, CLARA, AGNES, DIANA, DBSCAN, GMM), anomalies, Apriori, rapport PDF | `src/unsupervised/*`, `src/run_unsupervised.py`, `scripts/build_report.py`, NB 04–05 |
+| **CS16** (chef d'équipe) | Coordination, données, EDA & non supervisé | Structure du dépôt, échantillonnage stratifié, nettoyage, split ; prétraitement, tests statistiques ; clustering, anomalies, Apriori ; notebooks, résultats, génération du rapport | `src/prepare_data.py`, `src/preprocessing.py`, `src/evaluation/*`, `src/unsupervised/*`, `scripts/build_report.py`, NB 01–07 |
+| **CS10** | Modélisation & robustesse | 15 modèles, optimisation CV 5 plis, évaluation, prédiction ; test de Dunn, règles de l'arbre ; audits de robustesse ; pages qualité / lot / historique ; guide d'utilisation | `src/models.py`, `src/train.py`, `src/evaluate.py`, `src/predict.py`, `src/run_analysis.py`, `src/run_robustness.py`, `docs/GUIDE_UTILISATION.md` |
+| **CS26** | Application : backend & déploiement | Services et routes Flask, API REST, assistant, historique SQLite, tests de l'application, Docker / CI / Render | `src/services.py`, `src/app.py`, `app.py`, `src/chatbot.py`, `src/db.py`, `tests/test_app.py`, `Dockerfile` |
+| **CS27** | Application : frontend | Gabarits HTML, CSS, JavaScript, pages d'analyse et de résultats, page Robustesse | `src/templates/*`, `src/static/*` |
+| **RSD07** | Extraction PCAP & rapport | Réimplémentation Argus / Bro-IDS, features additionnelles (Alg. 3.2–3.9), rejeu, générateur et captures de démonstration ; contrôle de saisie ; rapport PDF | `src/pcap/*`, `data/pcaps/*`, `scripts/predict_pcap.py`, `tests/test_pcap.py`, `docs/Rapport_MiniProject.pdf` |
 
 | Tâche | CS16 | CS10 | CS26 | CS27 | RSD07 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Coordination & structure du dépôt | ●● | | | | |
-| Données & nettoyage | ●● | | ● | | |
-| Extracteur PCAP (47 features) | | ●● | | | |
-| EDA & tests statistiques | | | ●● | | |
-| Prétraitement | | | ●● | ● | |
-| Modèles supervisés & tuning | | | | ●● | |
-| Explicabilité (SHAP, importances) | | | | ●● | ● |
-| Clustering, anomalies, Apriori | | | | | ●● |
-| Application web & API | ●● | ● | | | |
-| Tests (pytest) | ● | ●● | | ● | |
-| Rapport PDF & README | ● | ● | ● | ● | ●● |
+| Données & nettoyage | ●● | | | | |
+| EDA, prétraitement & tests statistiques | ●● | ● | | | |
+| Modèles supervisés, tuning & prédiction | | ●● | | | |
+| Audits de robustesse | | ●● | ● | | |
+| Clustering, anomalies, Apriori | ●● | | | | |
+| Extracteur PCAP (47 features) & démonstrations | | | | | ●● |
+| Application : backend, API, assistant | | | ●● | | ● |
+| Application : interface | | ● | | ●● | |
+| Déploiement (Docker, CI) | | | ●● | | |
+| Tests (pytest) | ● | ● | ●● | | ● |
+| Rapport PDF, guides & README | ● | ● | | ● | ●● |
 
 ---
 

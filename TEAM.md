@@ -12,11 +12,11 @@ git config user.email "<adresse liée à votre compte GitHub>"
 ## Branches par périmètre
 | Branche | Membre | Périmètre (fichiers) |
 |---|---|---|
-| `CS16-donnees-app` | CS16 (chef) | `src/prepare_data.py`, `scripts/download_data.py`, `src/app.py`, `src/services.py`, `src/templates/`, `src/static/`, `app.py`, `README.md` |
-| `CS10-extraction-pcap` | CS10 | `src/pcap/`, `tests/test_pcap.py`, `notebooks/07_extraction_pcap.ipynb`, `data/pcaps/` |
-| `CS26-eda-stats` | CS26 | `src/evaluation/statistical_tests.py`, `src/preprocessing.py`, `src/features.py`, notebooks 01–02, `reports/figures/eda/` |
-| `CS27-modeles` | CS27 | `src/models.py`, `src/train.py`, `src/evaluate.py`, `src/evaluation/explain.py`, `src/run_analysis.py`, `src/predict.py`, notebooks 03 et 06, `models/`, `tests/test_predict.py` |
-| `RSD07-non-supervise-rapport` | RSD07 | `src/unsupervised/`, `src/run_unsupervised.py`, notebooks 04–05, `scripts/build_report.py`, `docs/` |
+| `CS16-donnees-eda` | CS16 (chef) | `src/prepare_data.py`, `scripts/download_data.py`, `src/preprocessing.py`, `src/evaluation/`, `src/unsupervised/`, notebooks, `scripts/build_report.py`, `README.md` |
+| `CS10-modeles` | CS10 | `src/models.py`, `src/train.py`, `src/evaluate.py`, `src/predict.py`, `src/run_analysis.py`, `src/run_robustness.py`, `models/`, `tests/test_predict.py` |
+| `CS26-backend` | CS26 | `src/services.py`, `src/app.py`, `app.py`, `src/chatbot.py`, `src/db.py`, `tests/test_app.py`, `Dockerfile`, `.github/` |
+| `CS27-interface` | CS27 | `src/templates/`, `src/static/` |
+| `RSD07-pcap-rapport` | RSD07 | `src/pcap/`, `data/pcaps/`, `scripts/predict_pcap.py`, `tests/test_pcap.py`, `docs/` |
 
 Chaque membre commite **régulièrement** sur sa branche, ouvre une Pull Request vers `main`, et un autre membre la relit.
 
