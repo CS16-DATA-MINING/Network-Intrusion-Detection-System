@@ -11,6 +11,8 @@ graphiques sont servies en JSON par l'API ``/api/*`` (voir ``src/services.py``).
 from __future__ import annotations
 
 import io
+import json
+import os
 import tempfile
 import traceback
 from pathlib import Path
@@ -19,23 +21,29 @@ from flask import (Flask, abort, jsonify, render_template, request, send_file,
                    send_from_directory)
 from werkzeug.utils import secure_filename
 
+from src import chatbot as B
 from src import config as C
+from src import db as DB
 from src import services as S
 
 ALLOWED = {".pcap", ".pcapng", ".cap", ".csv"}
-MAX_UPLOAD_MB = 200
+MAX_UPLOAD_MB = int(os.environ.get("NIDS_MAX_UPLOAD_MB", "200"))   # réduit sur un hébergement gratuit
 
 PAGES = [
     ("index", "/", "Accueil", "home"),
+    ("quality", "/quality", "Qualité des données", "shield"),
     ("eda", "/eda", "Dashboard EDA", "chart"),
     ("stats", "/stats", "Tests statistiques", "sigma"),
     ("models", "/models", "Modèles & résultats", "trophy"),
+    ("robustness", "/robustness", "Robustesse & audits", "gauge"),
     ("importance", "/importance", "Explicabilité", "bulb"),
     ("predict", "/predict", "Prédiction temps réel", "bolt"),
+    ("batch", "/batch", "Prédiction par lot", "table"),
     ("pcap", "/pcap", "Analyse PCAP", "radar"),
     ("clustering", "/clustering", "Non supervisé", "cluster"),
     ("rules", "/rules", "Règles d'association", "link"),
     ("extractor", "/extractor", "Génération des tuples", "cpu"),
+    ("history", "/history", "Historique", "clock"),
     ("about", "/about", "Documentation", "book"),
 ]
 
@@ -80,11 +88,18 @@ def create_app() -> Flask:
         app.logger.warning("Erreur API : %s\n%s", exc, traceback.format_exc())
         return jsonify(error=str(exc)), code
 
+    def _log_analysis(res: dict, kind: str, model):
+        try:
+            res["history_id"] = DB.log_analysis(res, kind, model)
+        except Exception as e:  # noqa: BLE001 — l'historique ne doit jamais bloquer une analyse
+            app.logger.warning("Historique indisponible : %s", e)
+
     # -------------------------------------------------------------- API
     @app.get("/api/health")
     def health():
         reg = S.registry()
-        return jsonify(status="ok" if reg else "models_missing",
+        from src.models import LIGHT
+        return jsonify(status="ok" if reg else "models_missing", light_mode=LIGHT,
                        models=bool(reg), dataset=C.CLEAN_FILE.exists(),
                        unsupervised=(C.ALL_MODELS_DIR / "unsupervised.joblib").exists(),
                        analysis=(C.METRICS_DIR / "analysis.json").exists())
@@ -111,7 +126,8 @@ def create_app() -> Flask:
     @app.get("/api/stats")
     def api_stats():
         names = {"normality": "stat_normality.csv", "mann_whitney": "stat_mann_whitney.csv",
-                 "kruskal": "stat_kruskal_wallis.csv", "chi2": "stat_chi2.csv",
+                 "kruskal": "stat_kruskal_wallis.csv", "dunn": "stat_dunn_posthoc.csv",
+                 "chi2": "stat_chi2.csv",
                  "spearman": "stat_spearman_target.csv", "outliers": "eda_outliers_iqr.csv"}
         out = {k: S.records(S.table(v)) for k, v in names.items()}
         sm = S.table("stat_spearman_matrix.csv")
@@ -148,7 +164,8 @@ def create_app() -> Flask:
         sh = S.table("shap_multiclass_by_category.csv")
         out = {"importance": S.records(S.table("feature_importance.csv")),
                "agreement": S.records(S.table("feature_importance_rank_agreement.csv")),
-               "ablation": an.get("ablation", []), "descriptions": C.FEATURE_DESCRIPTIONS}
+               "ablation": an.get("ablation", []), "descriptions": C.FEATURE_DESCRIPTIONS,
+               "tree_rules": an.get("tree_rules")}
         if len(sh):
             sh = sh.set_index(sh.columns[0])
             top = sh.sum(axis=1).sort_values(ascending=False).index[:18]
@@ -187,8 +204,9 @@ def create_app() -> Flask:
                     raise FileNotFoundError("PCAP de démonstration introuvable : lancez "
                                             "`python -m src.pcap.generator`.")
                 labels = C.SAMPLE_PCAP_DIR / f"{name}_labels.csv"
-                return jsonify(S.analyze_capture(path, path.name, profile, model, threshold,
-                                                 ct_mode, labels))
+                res = S.analyze_capture(path, path.name, profile, model, threshold, ct_mode, labels)
+                _log_analysis(res, "demo", model)
+                return jsonify(res)
             f = request.files.get("file")
             if f is None or not f.filename:
                 raise ValueError("Aucun fichier reçu.")
@@ -201,8 +219,11 @@ def create_app() -> Flask:
                 f.save(p)
                 if p.stat().st_size == 0:
                     raise ValueError("Le fichier est vide.")
-                return jsonify(S.analyze_capture(p, secure_filename(f.filename), profile, model,
-                                                 threshold, ct_mode))
+                if suffix == ".csv":
+                    S.check_csv_size(p)
+                res = S.analyze_capture(p, secure_filename(f.filename), profile, model, threshold, ct_mode)
+                _log_analysis(res, "csv" if suffix == ".csv" else "pcap", model)
+                return jsonify(res)
         except Exception as e:  # noqa: BLE001
             return fail(e)
 
@@ -253,6 +274,83 @@ def create_app() -> Flask:
                                      "pcap_e2e": an.get("pcap_e2e", []),
                                      "replay_fidelity": an.get("replay_fidelity", []),
                                      "demos": sorted(p.stem for p in C.SAMPLE_PCAP_DIR.glob("*.pcap"))}))
+
+    # -------------------------------------------------------------- qualité, lot, historique
+    @app.get("/api/robustness")
+    def api_robustness():
+        """Audits de robustesse (python -m src.run_robustness) : seuil, latence, fuite, classes rares."""
+        return jsonify(S.clean_json(S.robustness()))
+
+    @app.get("/api/quality")
+    def api_quality():
+        return jsonify(S.data_quality())
+
+    @app.get("/api/csv-template")
+    def api_csv_template():
+        buf = io.BytesIO(S.csv_template().encode("utf-8"))
+        return send_file(buf, mimetype="text/csv", as_attachment=True, download_name="modele_flux_unsw_nb15.csv")
+
+    @app.post("/api/history/prediction")
+    def api_history_save():
+        """Enregistre une prédiction manuelle (recalculée côté serveur : on ne stocke pas un résultat fourni par le client)."""
+        try:
+            body = request.get_json(force=True) or {}
+            vals = body.get("features") or {}
+            profile, model = body.get("profile", "full"), body.get("model") or None
+            thr = float(body.get("threshold", 0.5))
+            res = S.predict_one(vals, model, profile, thr)
+            rid = DB.log_prediction(res, {c: vals.get(c) for c in C.FEATURES}, res.get("model"), profile, thr,
+                                    str(body.get("note", "")))
+            return jsonify(id=rid, prediction=res["prediction"], proba=res["proba"], category=res["category"])
+        except Exception as e:  # noqa: BLE001
+            return fail(e)
+
+    @app.get("/api/history")
+    def api_history():
+        only = request.args.get("only_attacks") == "1"
+        return jsonify(S.clean_json({"stats": DB.stats(), "predictions": DB.list_predictions(300, only),
+                                     "analyses": DB.list_analyses(300)}))
+
+    @app.delete("/api/history/<table>")
+    @app.delete("/api/history/<table>/<int:row_id>")
+    def api_history_delete(table, row_id=None):
+        try:
+            return jsonify(deleted=DB.delete(table, row_id))
+        except ValueError as e:
+            return fail(e, 404)
+
+    @app.get("/api/history/export/<table>")
+    def api_history_export(table):
+        import pandas as pd
+        if table == "predictions":
+            rows = DB.list_predictions(100000)
+            df = pd.json_normalize(rows) if rows else pd.DataFrame()
+        elif table == "analyses":
+            df = pd.DataFrame(DB.list_analyses(100000))
+            if len(df):
+                df["categories"] = df["categories"].map(lambda d: json.dumps(d, ensure_ascii=False))
+        else:
+            abort(404)
+        buf = io.BytesIO(df.to_csv(index=False).encode("utf-8"))
+        return send_file(buf, mimetype="text/csv", as_attachment=True, download_name=f"historique_{table}.csv")
+
+    @app.post("/api/chat")
+    def api_chat():
+        """Assistant : répond aux questions sur l'application (jamais un verdict de détection)."""
+        try:
+            body = request.get_json(force=True) or {}
+            q = str(body.get("message", ""))[:1000]
+            hist = body.get("history") if isinstance(body.get("history"), list) else []
+            out = B.answer(q, hist, body.get("page"), body.get("mode", "auto"))
+            out["suggestions"] = B.suggestions(body.get("page"))
+            return jsonify(out)
+        except Exception as e:  # noqa: BLE001
+            return fail(e)
+
+    @app.get("/api/chat/info")
+    def api_chat_info():
+        return jsonify(llm=B.llm_available(), provider=B.llm_provider(), model=B.llm_model(),
+                       suggestions=B.suggestions(request.args.get("page")))
 
     @app.get("/api/sample-csv")
     def api_sample_csv():
