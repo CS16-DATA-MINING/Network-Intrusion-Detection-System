@@ -27,6 +27,11 @@
   <div class="card-head"><h2>3 · Kruskal-Wallis : variable numérique vs 10 catégories</h2><span class="badge info">H₀ : même distribution dans les 10 catégories</span></div>
   <div class="callout"><b>Pourquoi ?</b> Généralisation de Mann-Whitney à k &gt; 2 groupes (alternative non paramétrique à l'ANOVA à un facteur). Taille d'effet ε² = (H − k + 1)/(n − k).</div>
   <div class="grid g2"><div id="c_kw" class="chart tall"></div><div id="t_kw"></div></div>
+  <h3 style="margin-top:16px">Post-hoc de Dunn : quelles catégories diffèrent deux à deux ?</h3>
+  <p class="hint">Kruskal-Wallis indique seulement qu'au moins une catégorie diffère. Le test de Dunn compare chaque paire de catégories
+    (rangs moyens, correction des ex-aequo, p-valeurs corrigées par Benjamini-Hochberg) pour les 5 variables à plus fort effet ε².</p>
+  <div class="filters"><div class="field"><label>Variable</label><select id="dunn_var"></select></div><span class="badge muted" id="dunn_sum"></span></div>
+  <div class="grid g2"><div id="c_dunn" class="chart"></div><div id="t_dunn"></div></div>
 </div>
 
 <div class="grid g2 section">
@@ -80,6 +85,28 @@
   const kw = d.kruskal.slice(0, 25);
   NIDS.plot('c_kw', [{ type: 'bar', orientation: 'h', y: kw.map((r) => r.feature), x: kw.map((r) => r.epsilon_sq), marker: { color: NIDS.SERIES[2] }, hovertemplate: '%{y}<br>ε² = %{x:.3f}<extra></extra>' }],
     { yaxis: { autorange: 'reversed' }, xaxis: { title: 'ε² (taille d\'effet)' }, margin: { l: 130 } });
+  const dunn = d.dunn || [];
+  if (dunn.length) {
+    const vars = [...new Set(dunn.map((r) => r.feature))];
+    const $dv = document.getElementById('dunn_var');
+    $dv.innerHTML = vars.map((v) => `<option>${v}</option>`).join('');
+    const drawDunn = () => {
+      const rows = dunn.filter((r) => r.feature === $dv.value);
+      const cats = NIDS.CATS.filter((c) => rows.some((r) => r.group_a === c || r.group_b === c));
+      const z = cats.map((a) => cats.map((b) => {
+        if (a === b) return null;
+        const r = rows.find((x) => (x.group_a === a && x.group_b === b) || (x.group_a === b && x.group_b === a));
+        return r ? (r.significant ? 1 : 0) : null;
+      }));
+      NIDS.plot('c_dunn', [{ type: 'heatmap', x: cats, y: cats, z, zmin: 0, zmax: 1, showscale: false, xgap: 2, ygap: 2,
+        colorscale: [[0, '#383835'], [1, '#3987e5']], hovertemplate: '%{y} vs %{x}<br>%{z:.0f} = significatif (1) / non (0)<extra></extra>' }],
+        { yaxis: { autorange: 'reversed' }, margin: { l: 110, b: 90 } });
+      NIDS.table('t_dunn', rows, [{ key: 'group_a', label: 'Catégorie A' }, { key: 'group_b', label: 'Catégorie B' }, { key: 'z', label: 'z', fmt: 2 }, { key: 'p_bh', label: 'p (BH)', fmt: pfmt }, { key: 'significant', label: 'Signif.', fmt: (v) => v ? 'oui' : 'non' }], { maxHeight: '360px' });
+      const ns = rows.filter((r) => !r.significant).length;
+      document.getElementById('dunn_sum').textContent = `${rows.length - ns} / ${rows.length} paires significatives`;
+    };
+    $dv.addEventListener('change', drawDunn); drawDunn();
+  }
   NIDS.table('t_kw', d.kruskal, [{ key: 'feature', label: 'Variable' }, { key: 'H', label: 'H', fmt: 0 }, { key: 'epsilon_sq', label: 'ε²', fmt: 3 }, { key: 'p_bh', label: 'p (BH)', fmt: pfmt }], { maxHeight: '420px' });
   NIDS.table('t_chi', d.chi2, [{ key: 'feature', label: 'Variable' }, { key: 'target', label: 'Cible' }, { key: 'chi2', label: 'χ²', fmt: 0 }, { key: 'dof', label: 'ddl' },
     { key: 'cramers_v', label: 'V de Cramér', fmt: 3 }, { key: 'p_bh', label: 'p (BH)', fmt: pfmt }, { key: 'pct_expected_lt5', label: '% eff. théo. < 5', fmt: 1 }]);

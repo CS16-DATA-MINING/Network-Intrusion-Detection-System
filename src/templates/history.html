@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Historique{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Historique (base de données SQLite)</h1>
+  <p>Chaque analyse PCAP / CSV est enregistrée automatiquement ; les prédictions manuelles le sont avec le bouton
+    « Enregistrer dans l'historique » de la page Prédiction. Les données restent sur cette machine.</p></div>
+  <span class="badge muted mono" id="dbpath"></span></div>
+
+<div class="grid g5" id="kpis"><div class="card loading">Chargement…</div></div>
+
+<div class="grid g2 section">
+  <div class="card"><div class="card-head"><h2>Attaques détectées par jour (analyses)</h2></div><div id="c_days" class="chart"></div></div>
+  <div class="card"><div class="card-head"><h2>Catégories des prédictions manuelles « attaque »</h2></div><div id="c_cats" class="chart"></div></div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Analyses de fichiers</h2>
+    <div style="display:flex;gap:8px"><a class="btn small" href="/api/history/export/analyses">Exporter CSV</a>
+      <button class="btn small" data-clear="analyses">Vider</button></div></div>
+  <div id="t_ana"></div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>Prédictions manuelles enregistrées</h2>
+    <div style="display:flex;gap:8px;align-items:center"><label class="hint"><input type="checkbox" id="only_att"> attaques seulement</label>
+      <a class="btn small" href="/api/history/export/predictions">Exporter CSV</a>
+      <button class="btn small" data-clear="predictions">Vider</button></div></div>
+  <div id="t_pred"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const date = (s) => (s || '').replace('T', ' ').slice(0, 19);
+  async function load() {
+    let h;
+    try { h = await NIDS.get('/api/history' + ($('only_att').checked ? '?only_attacks=1' : '')); }
+    catch (e) { return NIDS.showError('kpis', e); }
+    const s = h.stats;
+    $('dbpath').textContent = s.path.split(/[\\/]/).slice(-2).join('/');
+    const k = [['Analyses de fichiers', NIDS.fmt(s.analyses.n), 'PCAP / CSV / démos'], ['Flux analysés', NIDS.fmt(s.analyses.flows), 'toutes analyses'],
+      ['Alertes (analyses)', NIDS.fmt(s.analyses.attacks), s.analyses.flows ? NIDS.pct(s.analyses.attacks / s.analyses.flows, 1) : '—'],
+      ['Prédictions manuelles', NIDS.fmt(s.predictions.n), 'enregistrées'], ['dont attaques', NIDS.fmt(s.predictions.attacks), s.predictions.n ? NIDS.pct(s.predictions.attacks / s.predictions.n, 0) : '—']];
+    $('kpis').innerHTML = k.map(([l, v, x]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${NIDS.esc(x)}</span></div>`).join('');
+    const d = s.analyses_by_day;
+    NIDS.plot('c_days', [{ type: 'bar', x: d.map((r) => r.day), y: d.map((r) => r.attacks), marker: { color: NIDS.STATUS.attack }, name: 'Alertes' }],
+      { xaxis: { type: 'category' }, yaxis: { title: 'Flux en alerte' } });
+    const c = s.attack_categories;
+    NIDS.plot('c_cats', [{ type: 'bar', x: c.map((r) => r.category), y: c.map((r) => r.n), marker: { color: NIDS.SERIES[0] } }], { yaxis: { title: 'Prédictions' } });
+    NIDS.table('t_ana', h.analyses, [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Date', fmt: date }, { key: 'kind', label: 'Type' },
+      { key: 'filename', label: 'Fichier' }, { key: 'profile', label: 'Profil' }, { key: 'n_flows', label: 'Flux' }, { key: 'n_attacks', label: 'Alertes' },
+      { key: 'pct_attacks', label: '% alertes', fmt: 'pct' }, { key: 'recall', label: 'Rappel', fmt: 'pct' }, { key: 'f1', label: 'F1', fmt: 'pct' },
+      { key: 'duration_s', label: 'Durée (s)', fmt: 2 }], { maxHeight: '420px' });
+    NIDS.table('t_pred', h.predictions, [{ key: 'id', label: '#' }, { key: 'created_at', label: 'Date', fmt: date }, { key: 'model', label: 'Modèle' },
+      { key: 'profile', label: 'Profil' }, { key: 'threshold', label: 'Seuil', fmt: 2 }, { key: 'proba', label: 'P(attaque)', fmt: 'pct' },
+      { key: 'category', label: 'Catégorie' }, { key: 'note', label: 'Note' }], { maxHeight: '420px', rowClass: (r) => r.prediction ? 'attack' : '' });
+  }
+  // suppression en deux clics (pas de boîte de dialogue du navigateur)
+  document.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', async () => {
+    if (b.dataset.armed !== '1') {
+      b.dataset.armed = '1'; b.textContent = 'Confirmer la suppression ?'; b.classList.add('primary');
+      setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Vider'; b.classList.remove('primary'); }, 4000);
+      return;
+    }
+    await fetch('/api/history/' + b.dataset.clear, { method: 'DELETE' });
+    b.dataset.armed = ''; b.textContent = 'Vider'; b.classList.remove('primary');
+    load();
+  }));
+  $('only_att').addEventListener('change', load);
+  load();
+})();
+</script>
+{% endblock %}

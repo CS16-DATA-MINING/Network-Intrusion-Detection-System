@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Qualité des données{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Qualité des données</h1>
+  <p>Avant de modéliser, on vérifie les données : doublons, vecteurs identiques étiquetés différemment (bruit d'étiquetage),
+    valeurs extrêmes et risque de fuite entre le jeu d'entraînement et le jeu de test.</p></div></div>
+
+<div class="grid g5" id="kpis"><div class="card loading">Calcul… (une dizaine de secondes la première fois)</div></div>
+
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>1 · Doublons exacts</h2><span class="badge info">features + cible, sans identifiants</span></div>
+    <div class="callout"><b>Pourquoi ?</b> Un même flux répété plusieurs fois pèse trop dans l'apprentissage et, s'il tombe
+      à la fois dans le train et le test, gonfle artificiellement les scores. Les copies sont donc supprimées <b>avant</b> le split.</div>
+    <div id="c_dup" class="chart"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>2 · Répartition des classes avant / après nettoyage</h2></div>
+    <div id="c_share" class="chart"></div>
+    <p class="hint">Les doublons concernent surtout certaines classes (ex. Generic : rafales DNS identiques) ; on vérifie que
+      les classes rares restent présentes.</p>
+  </div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>3 · Étiquettes contradictoires</h2><span class="badge warn" id="conf_badge"></span></div>
+  <div class="callout"><b>Pourquoi ?</b> Dans UNSW-NB15, des flux aux <b>39 features strictement identiques</b> portent des
+    catégories différentes (souvent DoS / Exploits / Analysis / Backdoor). Aucun modèle ne peut les séparer : cela fixe un
+    plafond au F1-macro multi-classe. Ces lignes sont conservées (supprimer arbitrairement une étiquette biaiserait les données).</div>
+  <div class="grid g2"><div id="c_pairs" class="chart"></div><div id="t_conf"></div></div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>4 · Contrôle de fuite train / test</h2></div>
+    <div id="overlap_text" class="callout"></div>
+    <div id="t_overlap"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>5 · Valeurs extrêmes (au-delà du 99ᵉ centile)</h2><span class="badge muted">candidates à vérifier, pas des erreurs</span></div>
+    <p class="hint">Pour chaque variable : médiane, P99, maximum, nombre de flux au-dessus du P99 et part d'attaques parmi eux.
+      Une part élevée montre que ces extrêmes sont <b>informatifs</b> (on ne les supprime pas, on applique log1p dans le pipeline).</p>
+    <div id="t_p99"></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  let q;
+  try { q = await NIDS.get('/api/quality'); } catch (e) { return NIDS.showError('kpis', e); }
+  const d = q.duplicates || {}, c = q.conflicts || {}, o = q.overlap || {}, rep = q.cleaning || {};
+  const k = [
+    ['Lignes brutes (échantillon)', NIDS.fmt(d.rows), 'avant nettoyage'],
+    ['Copies supprimées', NIDS.fmt(d.extra_copies), NIDS.pct(d.extra_copies / d.rows, 1) + ' des lignes'],
+    ['Lignes distinctes', NIDS.fmt(d.distinct_rows), 'jeu nettoyé'],
+    ['Lignes contradictoires', NIDS.fmt(c.n_rows), `${NIDS.fmt(c.n_groups)} groupes · ${NIDS.pct(c.pct_rows, 1)}`],
+    ['Test déjà vu en train', NIDS.fmt(o.in_train), `${NIDS.pct(o.pct, 1)} · même étiquette : ${NIDS.fmt(o.same_label)}`],
+  ];
+  $('kpis').innerHTML = k.map(([l, v, s]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${NIDS.esc(s)}</span></div>`).join('');
+
+  const cats = NIDS.CATS;
+  const dbc = q.duplicates_by_category || {};
+  NIDS.plot('c_dup', [{ type: 'bar', x: cats, y: cats.map((x) => dbc[x] || 0), marker: { color: NIDS.SERIES[1] },
+    text: cats.map((x) => NIDS.fmt(dbc[x] || 0)), textposition: 'outside', hovertemplate: '%{x} : %{y:,} copies<extra></extra>' }],
+    { yaxis: { title: 'Copies supprimées' }, xaxis: { tickangle: -30 } });
+  const b = q.before || {}, a = q.after || {};
+  const tb = cats.reduce((s, x) => s + (b[x] || 0), 0) || 1, ta = cats.reduce((s, x) => s + (a[x] || 0), 0) || 1;
+  NIDS.plot('c_share', [
+    { type: 'bar', name: 'Avant', x: cats, y: cats.map((x) => (b[x] || 0) / tb), marker: { color: NIDS.SERIES[0] } },
+    { type: 'bar', name: 'Après', x: cats, y: cats.map((x) => (a[x] || 0) / ta), marker: { color: NIDS.SERIES[2] } },
+  ], { barmode: 'group', yaxis: { title: 'Part des lignes', tickformat: '.0%' }, xaxis: { tickangle: -30 } });
+
+  $('conf_badge').textContent = `${NIDS.fmt(c.n_groups)} groupes · ${NIDS.fmt(c.n_rows)} lignes`;
+  const pairs = (c.pairs || []).slice().reverse();
+  NIDS.plot('c_pairs', [{ type: 'bar', orientation: 'h', y: pairs.map((p) => p.categories), x: pairs.map((p) => p.groupes),
+    marker: { color: NIDS.STATUS.warning }, hovertemplate: '%{y}<br>%{x} groupes<extra></extra>' }],
+    { margin: { l: 300 }, xaxis: { title: 'Groupes de vecteurs identiques' } });
+  NIDS.table('t_conf', c.top_groups || [], [{ key: 'lignes', label: 'Lignes' }, { key: 'categories', label: 'Catégories en conflit' },
+    { key: 'proto', label: 'proto' }, { key: 'service', label: 'service' }, { key: 'state', label: 'state' },
+    { key: 'sbytes', label: 'sbytes', fmt: 0 }, { key: 'dbytes', label: 'dbytes', fmt: 0 }, { key: 'sttl', label: 'sttl', fmt: 0 }], { maxHeight: '380px' });
+
+  $('overlap_text').innerHTML = `<b>${NIDS.fmt(o.in_train)}</b> flux du test (${NIDS.pct(o.pct, 1)}) ont un vecteur de features déjà présent dans le train,
+    et <b>${NIDS.fmt(o.same_label)}</b> avec la même étiquette. Comme les doublons (features + cible) sont supprimés avant le split,
+    il n'y a <b>pas de fuite</b> : les recouvrements restants sont exclusivement les vecteurs contradictoires de la section 3.`;
+  NIDS.table('t_overlap', o.by_category || [], [{ key: 'categorie', label: 'Catégorie' }, { key: 'vus_en_train', label: 'Vecteur vu en train' },
+    { key: 'total', label: 'Flux test' }, { key: 'pct', label: '%', fmt: 'pct' }]);
+  NIDS.table('t_p99', q.p99 || [], [{ key: 'feature', label: 'Variable' }, { key: 'mediane', label: 'Médiane', fmt: 2 }, { key: 'p99', label: 'P99', fmt: 2 },
+    { key: 'max', label: 'Max', fmt: 2 }, { key: 'n_au_dessus_p99', label: '> P99' }, { key: 'pct_attaques_au_dessus', label: '% attaques > P99', fmt: 'pct' }], { maxHeight: '420px' });
+})();
+</script>
+{% endblock %}

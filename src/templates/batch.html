@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Prédiction par lot{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Prédiction par lot (fichier CSV)</h1>
+  <p>Classez d'un coup des milliers de flux déjà extraits au format UNSW-NB15. Si le fichier contient les colonnes
+    <code>label</code> / <code>attack_cat</code>, l'application compare automatiquement les prédictions à la vérité.</p></div></div>
+
+<div class="card section">
+  <h2>1 · Préparer le fichier</h2>
+  <p>Le fichier doit contenir les 39 features du modèle (les colonnes d'identification <code>srcip</code>, <code>sport</code>…
+    sont facultatives et seulement affichées). Maximum 200 000 lignes / 200 Mo.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/api/csv-template">Télécharger le modèle de CSV (en-têtes seuls)</a>
+    <a class="btn" href="/api/sample-csv">Télécharger un exemple (300 flux réels du test)</a>
+  </div>
+</div>
+
+<div class="filters">
+  <div class="field"><label>Fichier CSV</label><input type="file" id="file" accept=".csv"></div>
+  <div class="field"><label>Profil</label><div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable</button></div></div>
+  <div class="field"><label>Seuil d'alerte : <b id="thr_v">0,50</b></label><input type="range" id="thr" min="0.05" max="0.95" step="0.01" value="0.5"></div>
+  <button class="btn primary" id="run" disabled>Lancer la prédiction</button>
+</div>
+<div id="status"></div>
+
+<div id="results" class="hidden">
+  <div class="grid g5 section" id="kpis"></div>
+  <div class="grid g2 section">
+    <div class="card"><div class="card-head"><h2>Répartition des catégories prédites</h2></div><div id="c_dist" class="chart"></div></div>
+    <div class="card"><div class="card-head"><h2>Observé vs prédit</h2><span class="hint" id="truth_hint"></span></div><div id="c_cmp" class="chart"></div></div>
+  </div>
+  <div class="card section hidden" id="cm_card"><div class="card-head"><h2>Matrice de confusion (catégories)</h2></div><div id="c_cm" class="chart tall"></div></div>
+  <div class="card section">
+    <div class="card-head"><h2>Flux classés</h2><a class="btn small" id="dl">Télécharger les prédictions (CSV)</a></div>
+    <div id="t_flows"></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let file = null;
+  const profile = NIDS.seg('prof_seg', () => {});
+  $('file').addEventListener('change', (e) => { file = e.target.files[0]; $('run').disabled = !file; });
+  $('thr').addEventListener('input', () => { $('thr_v').textContent = Number($('thr').value).toFixed(2).replace('.', ','); });
+  $('run').addEventListener('click', async () => {
+    const fd = new FormData();
+    fd.append('file', file); fd.append('profile', profile() || 'full'); fd.append('threshold', $('thr').value);
+    $('run').disabled = true; $('status').innerHTML = '<div class="loading">Prédiction en cours…</div>';
+    try {
+      const r = await fetch('/api/pcap', { method: 'POST', body: fd });
+      const R = await r.json();
+      if (!r.ok) throw new Error(R.error || r.statusText);
+      $('status').innerHTML = '';
+      show(R);
+    } catch (e) { NIDS.showError('status', e); }
+    finally { $('run').disabled = !file; }
+  });
+
+  function show(R) {
+    $('results').classList.remove('hidden');
+    const t = R.truth;
+    const k = [['Flux', NIDS.fmt(R.n_flows), R.filename], ['Alertes', NIDS.fmt(R.n_attacks), NIDS.pct(R.pct_attacks, 1) + ' des flux'],
+      ['Temps', `${(R.prediction_s * 1000).toFixed(0)} ms`, `${(1000 * R.prediction_s / Math.max(R.n_flows, 1)).toFixed(2)} ms / flux`],
+      ['Rappel attaques', t ? NIDS.pct(t.recall, 2) : '—', t ? 'vérité terrain fournie' : 'pas de colonne label'],
+      ['F1 attaque', t ? NIDS.pct(t.f1, 2) : '—', t && t.category_accuracy != null ? `catégorie exacte : ${NIDS.pct(t.category_accuracy, 1)}` : '']];
+    $('kpis').innerHTML = k.map(([l, v, s]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${NIDS.esc(s)}</span></div>`).join('');
+    const cats = NIDS.CATS;
+    const pc = R.cat_counts || {};
+    NIDS.plot('c_dist', [{ type: 'bar', x: cats, y: cats.map((c) => pc[c] || 0), marker: { color: cats.map((c) => c === 'Normal' ? NIDS.STATUS.normal : NIDS.STATUS.attack) },
+      text: cats.map((c) => NIDS.fmt(pc[c] || 0)), textposition: 'outside' }], { xaxis: { tickangle: -30 }, yaxis: { title: 'Flux' } });
+    const truth = R.true_counts || {};
+    const hasTruth = Object.keys(truth).length > 0;
+    $('truth_hint').textContent = hasTruth ? 'colonne attack_cat du fichier' : 'aucune vérité terrain dans le fichier';
+    NIDS.plot('c_cmp', [
+      ...(hasTruth ? [{ type: 'bar', name: 'Observé', x: cats, y: cats.map((c) => truth[c] || 0), marker: { color: NIDS.SERIES[0] } }] : []),
+      { type: 'bar', name: 'Prédit', x: cats, y: cats.map((c) => pc[c] || 0), marker: { color: NIDS.SERIES[1] } }],
+      { barmode: 'group', xaxis: { tickangle: -30 }, yaxis: { title: 'Flux' } });
+    if (t && t.confusion_cat) { $('cm_card').classList.remove('hidden'); NIDS.confusionHeatmap('c_cm', t.confusion_cat.matrix, t.confusion_cat.labels); }
+    else $('cm_card').classList.add('hidden');
+    $('dl').href = `/api/pcap/${R.job}/download`;
+    const cols = [{ key: 'flow_id', label: '#' }, { key: 'proto', label: 'proto' }, { key: 'service', label: 'service' }, { key: 'state', label: 'state' },
+      { key: 'sbytes', label: 'sbytes', fmt: 0 }, { key: 'dbytes', label: 'dbytes', fmt: 0 }, { key: 'proba_attaque', label: 'P(attaque)', fmt: 'pct' },
+      { key: 'categorie_predite', label: 'Prédit' }];
+    if (hasTruth) cols.push({ key: 'true_attack_cat', label: 'Vérité' });
+    if (R.flows_truncated) $('t_flows').insertAdjacentHTML('beforebegin', '<p class="hint">Tableau limité aux 20 000 premiers flux ; le CSV téléchargé contient tout.</p>');
+    NIDS.table('t_flows', R.flows, cols, { maxHeight: '480px', limit: 2000, rowClass: (r) => r.prediction ? 'attack' : '' });
+  }
+})();
+</script>
+{% endblock %}
