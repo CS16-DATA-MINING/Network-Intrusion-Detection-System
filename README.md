@@ -110,25 +110,26 @@ docker compose up --build          # puis ouvrir http://localhost:5000
 ```
 L'image (Python 3.13, versions identiques à `requirements.txt`) sert l'application avec `gunicorn` (1 processus,
 8 threads : les analyses PCAP sont conservées en mémoire). Le volume `nids-history` conserve la base SQLite de
-l'historique entre deux redémarrages. Mémoire mesurée : ~700 Mo en mode normal, **~310 Mo avec `NIDS_LIGHT=1`**.
+l'historique entre deux redémarrages. Mémoire mesurée : ~700 Mo en mode normal, **~245 Mo en pic avec `NIDS_LIGHT=1`** (mesuré sous une limite de 512 Mo).
 
 ### Hébergement gratuit en ligne (optionnel)
 | Plateforme | Offre gratuite | Adaptée ? |
 |---|---|---|
-| **Render** (recommandé) | 512 Mo RAM, 0,1 CPU, 750 h/mois, veille après 15 min (~1 min de réveil), disque non persistant | ✅ avec `NIDS_LIGHT=1` (~310 Mo) |
+| **Render** (recommandé) | 512 Mo RAM, 0,1 CPU, 750 h/mois, veille après 15 min (~1 min de réveil), disque non persistant | ✅ avec `NIDS_LIGHT=1` (~245 Mo en pic, mesuré) |
 | Google Cloud Run | quota mensuel gratuit (requêtes + vCPU-s/Gio-s), mise à zéro automatique ; carte bancaire exigée | ✅ (mémoire réglable à 1 Gio) |
 | Koyeb | 512 Mo, 0,1 vCPU ; conditions d'accès changeantes (carte exigée) | ⚠️ |
 | Hugging Face Spaces | CPU Basic 2 vCPU / 16 Go, mais les Spaces Docker demandent désormais une offre payante | ⚠️ |
 | Fly.io | plus d'offre gratuite pour les nouveaux comptes | ❌ |
 
-**Déployer sur Render** (les données ne sont pas sur GitHub, on déploie donc l'image Docker déjà construite) :
-```bash
-docker build -t nids-unsw .
-docker tag nids-unsw docker.io/<compte>/nids-unsw:latest
-docker push docker.io/<compte>/nids-unsw:latest      # registre public gratuit (Docker Hub)
-```
-Puis sur Render : *New → Web Service → Existing image* avec cette URL (ou *New → Blueprint* avec `render.yaml`
-après y avoir mis l'URL), plan **Free**, variables `NIDS_LIGHT=1` et `NIDS_MAX_UPLOAD_MB=30`. En mode léger, la
+**Déployer sur Render** (données, modèles et résultats sont sur GitHub : Render construit l'image lui-même) :
+1. Créer un compte gratuit sur https://render.com (connexion avec GitHub) et autoriser l'accès au dépôt.
+2. *New → Blueprint* → choisir ce dépôt : `render.yaml` est lu automatiquement → *Apply*
+   (ou *New → Web Service* → ce dépôt, *Language* : **Docker**, plan **Free**, variables `NIDS_LIGHT=1` et `NIDS_MAX_UPLOAD_MB=30`).
+3. Attendre la construction (~5–10 min) ; l'application est en ligne sur `https://nids-unsw-nb15.onrender.com`
+   (nom affiché par Render). Chaque push sur `main` redéploie automatiquement.
+
+Testé localement dans les mêmes conditions (`docker run -m 512m -e NIDS_LIGHT=1 …`) : 15 pages, prédiction, lot CSV,
+PCAP et assistant fonctionnent, ~245 Mo de RAM en pic. En mode léger, la
 catégorie d'attaque est prédite par XGBoost au lieu du stacking (le détecteur binaire SVM ne change pas) ; l'historique
 SQLite est remis à zéro à chaque mise en veille (disque non persistant sur l'offre gratuite).
 

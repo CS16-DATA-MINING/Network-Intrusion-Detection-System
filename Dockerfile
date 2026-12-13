@@ -17,7 +17,8 @@ RUN pip install -r requirements-app.txt
 
 # Code + artefacts nécessaires à l'application (données brutes de 560 Mo exclues : non utilisées).
 COPY src/ src/
-COPY app.py ./
+# .env facultatif : clé de l'assistant (mode IA) ; le motif .env* n'échoue pas s'il est absent
+COPY app.py .env* ./
 COPY models/ models/
 COPY reports/ reports/
 COPY data/interim/unsw_nb15_clean.csv data/interim/unsw_nb15_sample_raw.csv data/interim/
