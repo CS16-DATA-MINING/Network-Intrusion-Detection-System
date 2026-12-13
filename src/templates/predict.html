@@ -19,6 +19,18 @@
   </div>
   <div>
     <div id="verdict" class="verdict"><div class="icon">…</div><div><div class="title">En attente</div></div></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <input type="text" id="note" maxlength="300" placeholder="Note (facultatif)" style="flex:1;min-width:160px">
+      <button class="btn small" id="save">Enregistrer dans l'historique</button><span class="hint" id="save_msg"></span>
+    </div>
+    <details class="card section limits"><summary><b>Limites de cette prédiction</b></summary>
+      <ul style="color:var(--text-2);padding-left:18px;margin:8px 0 0">
+        <li>Le modèle a appris sur le banc d'essai UNSW-NB15 (2015) : sur un autre réseau, préférez le profil <b>portable</b> (sans TTL).</li>
+        <li>Certaines catégories (DoS, Exploits, Analysis, Backdoor) partagent des flux identiques : la catégorie proposée peut être ambiguë même si l'alerte est juste.</li>
+        <li>La probabilité dépend du seuil choisi : baisser le seuil augmente le rappel mais aussi les fausses alertes.</li>
+        <li>Une valeur hors des plages vues à l'entraînement (au-delà du P99) rend la prédiction moins fiable : voir la page Qualité des données.</li>
+        <li>L'outil aide un analyste ; il ne remplace ni un pare-feu ni une investigation.</li>
+      </ul></details>
     <div class="card section">
       <div class="card-head"><h2>Probabilités par catégorie</h2><span class="hint" id="latency"></span></div>
       <div id="c_multi" class="chart short"></div>
@@ -39,6 +51,14 @@
 <script>
 (async () => {
   const $ = (id) => document.getElementById(id);
+  document.getElementById('save').addEventListener('click', async () => {
+    if (!window._last) return;
+    try {
+      const r = await NIDS.post('/api/history/prediction', { ...window._last, note: $('note').value });
+      $('save_msg').textContent = `Enregistré (n° ${r.id}) — voir la page Historique.`;
+      $('note').value = '';
+    } catch (e) { $('save_msg').textContent = '⚠ ' + e.message; }
+  });
   const GROUPS = {
     'Base (Argus)': ['proto', 'state', 'service', 'dur', 'sbytes', 'dbytes', 'sttl', 'dttl', 'sloss', 'dloss', 'sload', 'dload', 'spkts', 'dpkts'],
     'Contenu': ['swin', 'dwin', 'smeansz', 'dmeansz', 'trans_depth', 'res_bdy_len'],
@@ -59,7 +79,7 @@
     const ms = await NIDS.get(`/api/models/list?task=binary&profile=${profile}`);
     const info = await NIDS.get('/api/model-info');
     const best = info.best[profile].binary;
-    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' ★' : ''}</option>`).join('');
+    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' (meilleur en CV)' : ''}</option>`).join('');
   }
   await loadModels();
   function load(name) {
@@ -76,6 +96,7 @@
     const features = {};
     Object.values(GROUPS).flat().forEach((f) => { const el = $('f_' + f); features[f] = catOpts[f] ? el.value : (el.value === '' ? null : Number(el.value)); });
     const thr = Number($('thr').value);
+    window._last = { features, model: $('model').value, profile, threshold: thr };
     let r;
     try { r = await NIDS.post('/api/predict', { features, model: $('model').value, profile, threshold: thr }); }
     catch (e) { return NIDS.showError('verdict', e); }
@@ -85,6 +106,7 @@
       <div class="title">${att ? 'ATTAQUE détectée' : 'Trafic normal'} ${att ? `<span class="badge attack">${r.category}</span>` : '<span class="badge normal">Normal</span>'}</div>
       <div class="hint">P(attaque) = <b>${NIDS.pct(r.proba, 2)}</b> · seuil ${NIDS.pct(thr, 0)} · ${att ? `type d'attaque <b>${r.category}</b> (confiance ${NIDS.pct(r.category_confidence, 1)})` : `type le plus probable si attaque : ${r.attack_type} (${NIDS.pct(r.attack_type_proba, 0)})`}</div>
       <div class="meter"><span style="width:${(100 * r.proba).toFixed(1)}%;background:${att ? NIDS.STATUS.attack : NIDS.STATUS.normal}"></span><i class="thr" style="left:${100 * thr}%"></i></div></div>`;
+    if ((r.warnings || []).length) $('verdict').insertAdjacentHTML('beforeend', `<div class="hint" style="flex-basis:100%;color:var(--warning)">⚠ Saisie à vérifier : ${r.warnings.map(NIDS.esc).join(' ; ')}</div>`);
     $('latency').textContent = `${r.latency_ms} ms`;
     const mc = Object.entries(r.multiclass).sort((a, b) => b[1] - a[1]);
     NIDS.plot('c_multi', [{ type: 'bar', orientation: 'h', y: mc.map((x) => x[0]), x: mc.map((x) => x[1]), marker: { color: mc.map(([c]) => c === 'Normal' ? NIDS.STATUS.normal : NIDS.SERIES[0]) },

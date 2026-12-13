@@ -18,6 +18,9 @@
 4. [Résultats clés et synthèse des découvertes](#4-résultats-clés-et-synthèse-des-découvertes)
 5. [Architecture du dépôt](#5-architecture-du-dépôt) · [Application web](#6-application-web) · [Limites](#7-limites-et-perspectives)
 
+Guides complémentaires : [installation et utilisation pas à pas](docs/GUIDE_UTILISATION.md) (vérification page par page,
+dépannage) · [fichiers de modèles](models/README.md) · [contributions mesurées sur Git](docs/CONTRIBUTIONS_GIT.md).
+
 ---
 
 ## 1. Présentation, objectifs et description du projet
@@ -89,6 +92,7 @@ python -m src.prepare_data
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/0*.ipynb
 #    équivalent sans Jupyter :  python scripts/train.py   (~1 h ; NIDS_JOBS=4 si ≥ 16 Go de RAM)
 #    puis : python -m src.run_unsupervised  et  python -m src.run_analysis
+#    audits de robustesse (CV par groupe, seuil, latence, classes rares) : python -m src.run_robustness
 
 # 6. Prédiction en ligne de commande sur une capture
 python scripts/predict_pcap.py data/pcaps/demo_unsw_testbed.pcap -o predictions.csv
@@ -96,6 +100,37 @@ python scripts/predict_pcap.py data/pcaps/demo_unsw_testbed.pcap -o predictions.
 # 7. Lancer l'application web
 python app.py                      # puis ouvrir http://127.0.0.1:5000
 ```
+
+### Variante : exécution dans un conteneur Docker (sans installer Python)
+Les artefacts (modèles, métriques, échantillon nettoyé) doivent exister (étapes 4 et 5 ci-dessus) ; les CSV bruts
+(560 Mo) ne sont **pas** copiés dans l'image car l'application ne les utilise pas.
+```bash
+docker compose up --build          # puis ouvrir http://localhost:5000
+# ou : docker build -t nids-unsw .  &&  docker run --rm -p 5000:5000 nids-unsw
+```
+L'image (Python 3.13, versions identiques à `requirements.txt`) sert l'application avec `gunicorn` (1 processus,
+8 threads : les analyses PCAP sont conservées en mémoire). Le volume `nids-history` conserve la base SQLite de
+l'historique entre deux redémarrages. Mémoire mesurée : ~700 Mo en mode normal, **~310 Mo avec `NIDS_LIGHT=1`**.
+
+### Hébergement gratuit en ligne (optionnel)
+| Plateforme | Offre gratuite | Adaptée ? |
+|---|---|---|
+| **Render** (recommandé) | 512 Mo RAM, 0,1 CPU, 750 h/mois, veille après 15 min (~1 min de réveil), disque non persistant | ✅ avec `NIDS_LIGHT=1` (~310 Mo) |
+| Google Cloud Run | quota mensuel gratuit (requêtes + vCPU-s/Gio-s), mise à zéro automatique ; carte bancaire exigée | ✅ (mémoire réglable à 1 Gio) |
+| Koyeb | 512 Mo, 0,1 vCPU ; conditions d'accès changeantes (carte exigée) | ⚠️ |
+| Hugging Face Spaces | CPU Basic 2 vCPU / 16 Go, mais les Spaces Docker demandent désormais une offre payante | ⚠️ |
+| Fly.io | plus d'offre gratuite pour les nouveaux comptes | ❌ |
+
+**Déployer sur Render** (les données ne sont pas sur GitHub, on déploie donc l'image Docker déjà construite) :
+```bash
+docker build -t nids-unsw .
+docker tag nids-unsw docker.io/<compte>/nids-unsw:latest
+docker push docker.io/<compte>/nids-unsw:latest      # registre public gratuit (Docker Hub)
+```
+Puis sur Render : *New → Web Service → Existing image* avec cette URL (ou *New → Blueprint* avec `render.yaml`
+après y avoir mis l'URL), plan **Free**, variables `NIDS_LIGHT=1` et `NIDS_MAX_UPLOAD_MB=30`. En mode léger, la
+catégorie d'attaque est prédite par XGBoost au lieu du stacking (le détecteur binaire SVM ne change pas) ; l'historique
+SQLite est remis à zéro à chaque mise en veille (disque non persistant sur l'offre gratuite).
 
 ### Accès aux données (stockage externe)
 Le jeu brut (≈ 586 Mo) dépasse la limite GitHub ; il n'est **pas versionné** :
@@ -112,8 +147,11 @@ Les **captures PCAP de démonstration** (avec vérité terrain par flux) sont ve
 
 ### Tests
 ```bash
-python -m pytest            # extracteur PCAP, prétraitement, algorithmes implémentés, prédiction, application
+python -m pytest            # extracteur PCAP, prétraitement, algorithmes implémentés, prédiction, application, audits
 ```
+Sans les vrais modèles (dépôt fraîchement cloné, intégration continue), `tests/conftest.py` construit en quelques
+secondes des **modèles jouets** au même format (`tests/toy_models.py`) : les tests s'exécutent au lieu d'être ignorés
+(`NIDS_TOY_MODELS=1` force ce mode).
 
 ### Notebooks (dans l'ordre)
 | Notebook | Contenu |
@@ -287,6 +325,7 @@ Fidélité des formules de l'extracteur sur le CSV officiel : `sload` 99.23 %, `
 | Shapiro-Wilk, D'Agostino K² | Les variables sont-elles normales ? | Conditionne le choix paramétrique / non paramétrique ; SW est le plus puissant pour n ≤ 5 000 |
 | Mann-Whitney U (+ r rang-bisériale) | Une variable diffère-t-elle entre normal et attaque ? | Non paramétrique (normalité rejetée), 2 groupes indépendants ; la taille d'effet compense n très grand |
 | Kruskal-Wallis (+ ε²) | … entre les 10 catégories ? | Généralisation non paramétrique de l'ANOVA |
+| Post-hoc de Dunn | **Quelles** catégories diffèrent deux à deux ? | Kruskal-Wallis ne dit pas lesquelles ; comparaisons par paires sur les rangs (5 variables à plus fort ε²) |
 | χ² d'indépendance (+ V de Cramér) | proto / state / service liés à la cible ? | Variables catégorielles ; modalités rares exclues (effectifs théoriques ≥ 5) |
 | Spearman | Corrélations / redondance ? | Relations monotones, robuste aux queues lourdes |
 | Benjamini-Hochberg | Contrôle des faux positifs | Des dizaines de tests simultanés |
@@ -314,7 +353,7 @@ Network-Intrusion-Detection-System/
 │   ├── train.py          # recherches d'hyperparamètres, évaluation, déploiement
 │   ├── evaluate.py       # métriques, courbes ROC/PR, seuils
 │   ├── predict.py        # point d'entrée de prédiction (CLI)
-│   ├── prepare_data.py · run_analysis.py · run_unsupervised.py
+│   ├── prepare_data.py · run_analysis.py · run_unsupervised.py · run_robustness.py
 │   ├── pcap/             # reader, flows (Argus), app_layer (Bro), writer, generator
 │   ├── evaluation/       # statistical_tests, explain (SHAP)
 │   ├── unsupervised/     # clustering (PAM, CLARA, DIANA…), association (Apriori)
@@ -328,8 +367,8 @@ Network-Intrusion-Detection-System/
 │   ├── metrics/          # tableaux CSV, curves.json, analysis.json, unsupervised.json
 │   └── figures/          # eda/ et evaluation/
 ├── docs/                 # Rapport_MiniProject.pdf (+ source HTML dans docs/rapport/)
-├── scripts/              # download_data.py, train.py, predict_pcap.py, update_readme_results.py, build_report.py
-└── tests/                # pytest
+├── scripts/              # download_data.py, train.py, predict_pcap.py, update_readme_results.py, build_report.py, capture_screenshots.py
+└── tests/                # pytest (+ toy_models.py : modèles jouets quand les vrais sont absents)
 ```
 
 ---
@@ -341,15 +380,32 @@ Network-Intrusion-Detection-System/
 | Page | Contenu |
 |---|---|
 | **Accueil** | KPIs, pipeline, composition des données, meilleurs modèles |
+| **Qualité des données** | doublons supprimés (par catégorie), répartition avant/après nettoyage, étiquettes contradictoires (groupes, paires de catégories), contrôle de fuite train/test, valeurs au-delà du P99 |
 | **Dashboard EDA** | ① statistiques descriptives ② valeurs manquantes (brut vs nettoyé) ③ histogrammes + KDE ④ fréquences catégorielles ⑤ heatmap de corrélation (Spearman/Pearson) ⑥ **filtres temps réel** (catégories, classe, protocole, service, état, plage numérique) + boîtes à moustaches, nuage de points |
-| **Tests statistiques** | normalité, Mann-Whitney, Kruskal-Wallis, χ², Spearman, outliers — avec justification |
-| **Modèles & résultats** | tableau multicritère, ROC, PR, matrices de confusion, résultats de CV, seuil, courbes d'apprentissage, Friedman/Nemenyi/McNemar ; binaire / multi-classe ; profil complet / portable |
-| **Explicabilité** | 5 méthodes d'importance, concordance, SHAP par catégorie, ablation |
-| **Prédiction temps réel** | formulaire des 39 features avec exemples réels, mise à jour instantanée : probabilité, catégorie, explication SHAP et textuelle, cluster, score d'anomalie |
+| **Tests statistiques** | normalité, égalité des variances (Brown-Forsythe, page Robustesse), Mann-Whitney, Kruskal-Wallis + post-hoc de Dunn, χ², Spearman, outliers — avec justification |
+| **Modèles & résultats** | tableau multicritère, ROC, PR, matrices de confusion, résultats de CV, **courbes de validation** (score CV par valeur d'hyperparamètre), seuil, courbes d'apprentissage, Friedman/Nemenyi/McNemar ; binaire / multi-classe ; profil complet / portable |
+| **Robustesse & audits** | CV standard vs CV **par groupe** (anti-fuite des vecteurs répétés), balayage du seuil (précision, rappel, F1, fausses alertes), pondération des classes rares, latence de chaque modèle, test de Brown-Forsythe |
+| **Explicabilité** | 5 méthodes d'importance, concordance, SHAP par catégorie, ablation, règles lisibles d'un arbre de profondeur 3 |
+| **Prédiction temps réel** | formulaire des 39 features avec exemples réels, mise à jour instantanée : probabilité, catégorie, explication SHAP et textuelle, cluster, score d'anomalie ; saisie contrôlée (valeurs négatives / non numériques refusées, incohérences signalées) |
+| **Prédiction par lot** | modèle de CSV téléchargeable, import d'un CSV de flux (≤ 200 000 lignes), répartition prédite, observé vs prédit, rappel / F1 / matrice de confusion si la vérité est fournie, export CSV |
 | **Analyse PCAP** | téléversement pcap/pcapng/csv, extraction des 47 features, alertes, chronologie, IP suspectes, détail d'un flux, export CSV, évaluation si vérité terrain |
 | **Non supervisé** | coude, silhouette, comparaison des 7 algorithmes, ACP, dendrogrammes, DBSCAN, GMM, anomalies |
 | **Règles d'association** | règles Apriori filtrables (support, confiance, lift) |
 | **Génération des tuples** | cadre de la thèse, fidélité des formules, dictionnaire des 47 features |
+| **Historique** | base **SQLite** locale (`src/db.py`, `data/app/nids_history.sqlite`) : analyses de fichiers enregistrées automatiquement, prédictions manuelles enregistrées avec une note ; graphiques, filtre, export CSV, suppression |
+| **Documentation** | méthodologie, API REST, équipe (codes), **FAQ**, limites |
+
+**Visite guidée.** À la première ouverture, l'application propose une visite de 10 étapes qui parcourt les pages
+(et se termine par une démonstration PCAP en direct). Elle se relance avec « ▶ Visite guidée » dans le menu
+(`src/static/js/tour.js`, état mémorisé dans `localStorage`).
+
+**Assistant (chatbot).** Une bulle en bas à droite répond aux questions sur l'application, les features, les attaques
+et les résultats (`src/chatbot.py`, route `POST /api/chat`). Conformément au cahier des charges, c'est un **outil
+d'assistance** : il ne donne jamais de verdict sur un flux, la détection reste faite par les modèles ML.
+- *Mode hors-ligne (par défaut)* : recherche de la question la plus proche (TF-IDF sur racines de mots) dans une base
+  de questions ; les réponses sont remplies avec les **vrais chiffres** des artefacts (registry, métriques).
+- *Mode IA (optionnel)* : si `GROQ_API_KEY` est défini (dans l'environnement ou un fichier `.env` à la racine, ignoré par git), la question est envoyée à Groq (`openai/gpt-oss-120b`, modifiable via `NIDS_GROQ_MODEL`) ; sinon, si `ANTHROPIC_API_KEY` est défini, la question est envoyée à Claude avec un contexte construit
+  à partir des mêmes artefacts (modèle réglable par `NIDS_CHAT_MODEL`) ; en cas d'erreur, retour automatique au mode hors-ligne.
 
 ---
 

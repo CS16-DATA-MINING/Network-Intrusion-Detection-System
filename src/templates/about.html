@@ -1,5 +1,16 @@
 {% extends "base.html" %}
-{% block title %}Documentation{% endblock %}
+{% block title %}Documentation<div class="card section">
+  <h2>Questions fréquentes (FAQ)</h2>
+    <details class="faq"><summary>Que signifie chaque feature ?</summary><p>Les 39 features décrivent un flux réseau : volumes (<code>sbytes</code>, <code>dbytes</code>, paquets), durée, TTL, débits, gigue, délais TCP (<code>synack</code>, <code>ackdat</code>), contenu HTTP/FTP et compteurs de connexions sur les 100 derniers flux (<code>ct_*</code>). Le dictionnaire complet est sur la page <a href="/extractor">Génération des tuples</a> ; l'assistant 💬 explique aussi chaque variable.</p></details>
+    <details class="faq"><summary>Pourquoi le TTL (sttl) est-il si important ?</summary><p>Dans le banc d'essai UNSW-NB15, les machines attaquantes émettent avec des TTL particuliers (254/62). Le modèle l'apprend : c'est un <b>artefact</b> du jeu de données, pas une règle universelle. Le profil <b>portable</b> retire ces variables pour analyser d'autres réseaux.</p></details>
+    <details class="faq"><summary>Qu'est-ce qu'une fuite de données (data leakage) ?</summary><p>C'est quand une information sur la réponse « fuit » dans l'entraînement : doublons présents à la fois dans le train et le test, prétraitement ajusté sur tout le jeu, identifiants (IP, ports, horodatages) utilisés comme features. Ici : doublons supprimés avant le split, pipeline ajusté sur le train uniquement (et dans chaque pli de CV), identifiants exclus. Voir <a href="/quality">Qualité des données</a>.</p></details>
+    <details class="faq"><summary>Pourquoi l'accuracy est-elle trompeuse ?</summary><p>Avec 63 % de trafic normal dans le test, un modèle qui dit toujours « normal » (Zero-R) obtient 63 % d'accuracy et ne détecte aucune attaque. On regarde donc le <b>rappel</b>, le <b>F1</b> (macro en multi-classe), le ROC-AUC et le taux de fausses alertes.</p></details>
+    <details class="faq"><summary>Pourquoi certaines catégories se confondent-elles ?</summary><p>DoS, Exploits, Analysis et Backdoor contiennent des flux aux 39 features strictement identiques mais étiquetés différemment (8 053 lignes concernées). Aucun modèle ne peut les séparer : c'est la limite du F1-macro multi-classe.</p></details>
+    <details class="faq"><summary>Comment le meilleur modèle est-il choisi ?</summary><p>Sur le score moyen de <b>validation croisée</b> (5 plis communs à tous les modèles), jamais sur le jeu de test, qui sert uniquement à l'évaluation finale.</p></details>
+    <details class="faq"><summary>Les données que j'analyse sont-elles envoyées ailleurs ?</summary><p>Non. Les fichiers sont traités localement et l'historique est stocké dans une base SQLite locale. Seul le mode IA facultatif de l'assistant envoie la question posée (et un résumé des résultats du projet) à l'API de Claude, si une clé est configurée.</p></details>
+    <details class="faq"><summary>Comment lancer l'application sans installer Python ?</summary><p>Avec Docker : <code>docker compose up --build</code> puis ouvrir http://localhost:5000 (voir le README).</p></details>
+</div>
+{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Documentation</h1><p>Problématique, données, méthodologie, API et équipe.</p></div></div>
 <div class="grid g2">
@@ -43,6 +54,10 @@
       <tr><td class="mono">GET /api/pcap/&lt;job&gt;/download</td><td>CSV des tuples + prédictions</td></tr>
       <tr><td class="mono">POST /api/eda</td><td>Statistiques filtrées du dashboard</td></tr>
       <tr><td class="mono">GET /api/models?task=&amp;profile=</td><td>Métriques, courbes, résultats de CV</td></tr>
+      <tr><td class="mono">GET /api/quality</td><td>Doublons, étiquettes contradictoires, fuite train/test, valeurs extrêmes</td></tr>
+      <tr><td class="mono">GET /api/csv-template</td><td>Modèle de CSV pour la prédiction par lot</td></tr>
+      <tr><td class="mono">GET /api/history</td><td>Historique SQLite (analyses, prédictions enregistrées)</td></tr>
+      <tr><td class="mono">POST /api/chat</td><td>Assistant : <code>{"message": "...", "page": "eda"}</code></td></tr>
     </tbody></table></div>
   </div>
   <div class="card">

@@ -10,12 +10,14 @@
     <h2>1 · Source</h2>
     <label class="drop" id="drop"><input type="file" id="file" accept=".pcap,.pcapng,.cap,.csv" hidden>
       <div style="font-size:28px">⇪</div><div><b>Déposez un fichier</b> ou cliquez pour parcourir</div><div class="hint" id="fname">max 200 Mo</div></label>
-    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <div class="demo-row">
       <span class="hint">ou une capture de démonstration (avec vérité terrain) :</span>
+      <div class="btns">
       <button class="btn small" data-demo="demo_unsw_replay" title="2 496 enregistrements réels UNSW-NB15 rejoués en paquets (9 familles d'attaques)">Rejeu UNSW-NB15 réel</button>
       <button class="btn small" data-demo="demo_unsw_replay_ttl64" title="Même trafic, TTL remplacés par 64 : illustre l'artefact TTL">Rejeu, TTL modernes</button>
       <button class="btn small" data-demo="demo_unsw_testbed" title="Scénarios écrits à la main (HTTP, DNS, FTP, SSH, SMTP + attaques didactiques)">Scénarios synthétiques</button>
       <a class="btn small" href="/api/sample-csv">⬇ Exemple CSV</a>
+      </div>
     </div>
   </div>
   <div class="card">
@@ -67,7 +69,7 @@
   async function loadModels() {
     const [ms, info] = await Promise.all([NIDS.get(`/api/models/list?task=binary&profile=${profile}`), NIDS.get('/api/model-info')]);
     const best = info.best[profile].binary;
-    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' ★' : ''}</option>`).join('');
+    $('model').innerHTML = ms.map((m) => `<option value="${m.key}" ${m.key === best ? 'selected' : ''}>${m.name}${m.key === best ? ' (meilleur en CV)' : ''}</option>`).join('');
   }
   await loadModels();
   NIDS.seg('prof_seg', async (v) => { profile = v; await loadModels(); });
