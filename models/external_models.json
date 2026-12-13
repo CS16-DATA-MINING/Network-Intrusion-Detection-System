@@ -1,0 +1,14 @@
+{
+  "_comment": "Modèles trop volumineux pour GitHub, hébergés sur Google Drive (partage : tous les utilisateurs disposant du lien). gdrive_id vide = modèle non proposé. Téléchargement : bouton de la page Modèles ou python scripts/download_models.py",
+  "models": [
+    {
+      "file": "multiclass_full_voting.joblib",
+      "name": "Vote souple (RF+ET+XGB)",
+      "task": "multiclass",
+      "profile": "full",
+      "size_bytes": 62991641,
+      "sha256": "1a34258e855ba583dad2f73b96def443d378fde5e9e5db356c476135db78b2c7",
+      "gdrive_id": ""
+    }
+  ]
+}

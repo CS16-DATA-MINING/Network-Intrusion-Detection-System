@@ -11,6 +11,8 @@
     <div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable (sans TTL)</button></div>
   </div>
 </div>
+<!-- modèles volumineux hors GitHub : n'apparaît que s'il y en a à télécharger -->
+<div id="ext_models" hidden></div>
 
 <div class="card">
   <div class="card-head"><h2>Tableau comparatif multicritère (jeu de test)</h2><span class="hint">Critère de sélection : moyenne sur 5 plis communs à tous les modèles · ligne surlignée = modèle déployé</span></div>
@@ -221,6 +223,50 @@
   $('vc_param').addEventListener('change', () => drawVC(false));
   $('thr_model').addEventListener('change', drawThr);
   load();
+})();
+
+// Modèles volumineux téléchargeables depuis Google Drive (rien n'est affiché s'il n'y en a pas)
+(async () => {
+  const box = document.getElementById('ext_models');
+  let items = [];
+  try { items = await NIDS.get('/api/models/external'); } catch (e) { return; }
+  if (!items.length) return;
+  const mo = (b) => (b / 1e6).toFixed(0) + ' Mo';
+  box.hidden = false;
+  box.innerHTML = items.map((m) => `
+    <div class="ext-model" data-file="${NIDS.esc(m.file)}">
+      <div class="ext-info"><b>${NIDS.esc(m.name)}</b>
+        <span class="hint">${m.task === 'binary' ? 'binaire' : 'multi-classe'} · ${mo(m.size_bytes)} · non inclus dans le dépôt (trop volumineux), hébergé sur Google Drive</span></div>
+      <div class="ext-bar" hidden><div></div></div>
+      <span class="ext-msg hint"></span>
+      <button class="btn small primary">⬇ Télécharger</button>
+    </div>`).join('');
+  box.querySelectorAll('.ext-model').forEach((row) => {
+    const file = row.dataset.file, m = items.find((x) => x.file === file);
+    const btn = row.querySelector('button'), bar = row.querySelector('.ext-bar'), msg = row.querySelector('.ext-msg');
+    const show = (s) => {
+      if (s.status === 'running') {
+        btn.disabled = true; bar.hidden = false;
+        const p = Math.min(100, 100 * (s.done || 0) / m.size_bytes);
+        bar.firstElementChild.style.width = p + '%'; msg.textContent = `${mo(s.done || 0)} / ${mo(m.size_bytes)}`;
+        setTimeout(poll, 800);
+      } else if (s.status === 'done') {
+        bar.hidden = true; btn.hidden = true;
+        msg.innerHTML = '<span style="color:var(--good)">✓ installé et vérifié</span> — rechargement…';
+        setTimeout(() => location.reload(), 1200);
+      } else if (s.status === 'error') {
+        btn.disabled = false; btn.textContent = '↻ Réessayer'; bar.hidden = true;
+        msg.innerHTML = `<span style="color:var(--critical)">${NIDS.esc(s.error || 'échec')}</span>`;
+      }
+    };
+    const poll = async () => show(await NIDS.get('/api/models/external/status?file=' + encodeURIComponent(file)));
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; msg.textContent = 'connexion à Google Drive…';
+      try { show(await NIDS.post('/api/models/external/download', { file })); }
+      catch (e) { show({ status: 'error', error: e.message }); }
+    });
+    if (m.status === 'running') poll();
+  });
 })();
 </script>
 {% endblock %}

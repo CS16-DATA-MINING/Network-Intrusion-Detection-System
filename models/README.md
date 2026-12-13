@@ -54,9 +54,14 @@ xgboost 3.4.1) ; elles sont enregistrées dans `registry["versions"]` et `metada
 
 ## Fichiers non versionnés
 
-Trois modèles ne sont pas sur GitHub (voir `.gitignore`) : `multiclass_full_voting.joblib`,
-`multiclass_full_extra_trees.joblib` et `multiclass_portable_random_forest.joblib`. Ils ne sont pas déployés ;
-l'application n'affiche que les modèles dont le fichier est présent. `python scripts/train.py` les régénère.
+Deux modèles ne sont pas sur GitHub (voir `.gitignore`) : `multiclass_full_voting.joblib` (63 Mo) et
+`multiclass_full_extra_trees.joblib` (50 Mo). Ils ne sont pas déployés ; l'application n'affiche que les modèles dont le
+fichier est présent. `python scripts/train.py` les régénère.
+
+Le plus gros (vote souple) est hébergé sur Google Drive et listé dans `external_models.json` (taille, empreinte SHA-256,
+identifiant Drive). S'il manque, la page **Modèles & résultats** affiche un bouton « Télécharger » (barre de progression,
+vérification de l'empreinte, rechargement automatique) ; en ligne de commande : `python scripts/download_models.py`.
+Sans identifiant Drive, ou si le fichier est déjà présent, rien n'est proposé.
 
 ## Régénérer
 

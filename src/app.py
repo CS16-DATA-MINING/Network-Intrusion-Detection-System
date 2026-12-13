@@ -151,6 +151,25 @@ def create_app() -> Flask:
         return jsonify(S.available_models(request.args.get("task", "binary"),
                                           request.args.get("profile", "full")))
 
+    # Modèles volumineux hors GitHub (Google Drive) : liste, téléchargement, suivi
+    @app.get("/api/models/external")
+    def api_models_external():
+        from src import model_store
+        return jsonify(model_store.missing())
+
+    @app.post("/api/models/external/download")
+    def api_models_external_download():
+        from src import model_store
+        try:
+            return jsonify(model_store.start((request.get_json(silent=True) or {}).get("file", "")))
+        except KeyError as e:
+            return fail(e, 404)
+
+    @app.get("/api/models/external/status")
+    def api_models_external_status():
+        from src import model_store
+        return jsonify(model_store.status(request.args.get("file", "")))
+
     @app.get("/api/model-info")
     def api_model_info():
         reg = S.registry()

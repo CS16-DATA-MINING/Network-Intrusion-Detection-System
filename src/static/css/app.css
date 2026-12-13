@@ -216,3 +216,13 @@ details.faq { border-top: 1px solid var(--border); padding: 10px 2px; }
 details.faq summary, details.limits summary { cursor: pointer; color: var(--text); font-weight: 600; }
 details.faq p { margin: 8px 0 0; }
 details.limits { padding: 10px 14px; }
+
+/* modèles volumineux téléchargeables (page Modèles) */
+#ext_models { margin: 0 0 14px; }
+.ext-model { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border: 1px dashed var(--border-strong);
+  border-radius: 9px; background: var(--surface-2); flex-wrap: wrap; }
+.ext-model + .ext-model { margin-top: 8px; }
+.ext-info { flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-bar { flex: 0 0 160px; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.ext-bar > div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.ext-msg { white-space: nowrap; }
