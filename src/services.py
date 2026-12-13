@@ -60,6 +60,11 @@ def analysis() -> dict:
     return _read_json(C.METRICS_DIR / "analysis.json")
 
 
+def robustness() -> dict:
+    """Résultats de ``python -m src.run_robustness`` (lus à chaque appel : fichier léger)."""
+    return _read_json(C.METRICS_DIR / "robustness.json")
+
+
 @lru_cache(maxsize=1)
 def unsupervised() -> dict:
     return _read_json(C.METRICS_DIR / "unsupervised.json")
@@ -288,7 +293,7 @@ def models_payload(task: str, profile: str) -> dict:
         k = f"{task}|{profile}|{r['key']}"
         if k in cv:
             out_curves[r["key"]] = cv[k]
-    cv_tables = {}
+    cv_tables, val_curves = {}, {}
     for r in rows:
         t = table(f"cv_{task}_{profile}_{r['key']}.csv")
         if len(t):
@@ -296,11 +301,14 @@ def models_payload(task: str, profile: str) -> dict:
             main = f"rank_test_{'f1' if task == 'binary' else 'f1_macro'}"
             sort_col = main if main in t.columns else (rank_cols[0] if rank_cols else t.columns[0])
             cv_tables[r["key"]] = records(t.sort_values(sort_col).head(25))
+            vc = validation_curve(t, "f1" if task == "binary" else "f1_macro")
+            if vc:
+                val_curves[r["key"]] = vc
     fs = table(f"fold_scores_{task}_{profile}.csv")
     return clean_json({
         "rows": [{k: v for k, v in r.items() if k != "per_class"} for r in rows],
         "per_class": {r["key"]: r.get("per_class") for r in rows if r.get("per_class")},
-        "curves": out_curves, "cv_tables": cv_tables,
+        "curves": out_curves, "cv_tables": cv_tables, "validation_curves": val_curves,
         "best": reg.get("best", {}).get(profile, {}).get(task),
         "class_names": reg.get("class_names"),
         "fold_scores": fs.to_dict(orient="list") if len(fs) else {},
@@ -313,14 +321,36 @@ def available_models(task: str = "binary", profile: str = "full") -> list[dict]:
     reg = registry()
     ms = reg.get("models", {}).get(profile, {}).get(task, {})
     # seuls les modèles dont le fichier est présent (vote / stacking non versionnés sur GitHub)
+    from src.models import LIGHT, is_heavy
     return [{"key": k, "name": v["name"]} for k, v in ms.items()
-            if k != "zero_r" and (C.ALL_MODELS_DIR / v["file"]).exists()]
+            if k != "zero_r" and (C.ALL_MODELS_DIR / v["file"]).exists()
+            and not (LIGHT and is_heavy(task, k, profile))]
 
 
 # ---------------------------------------------------------------------------
 # Prédiction
 # ---------------------------------------------------------------------------
 PRESETS = None
+
+
+def validation_curve(t: pd.DataFrame, metric: str) -> dict:
+    """Courbe de validation tirée des résultats de la recherche CV : pour chaque hyperparamètre,
+    meilleur score CV moyen (± écart-type) obtenu pour chacune de ses valeurs (les autres réglés au mieux)."""
+    mcol, scol = f"mean_test_{metric}", f"std_test_{metric}"
+    if mcol not in t.columns:
+        return {}
+    out = {}
+    for p in [c for c in t.columns if c.startswith("param_")]:
+        vals = t[p].astype(str).fillna("None")
+        if vals.nunique() < 2:
+            continue
+        best = t.assign(_v=vals).sort_values(mcol, ascending=False).drop_duplicates("_v")
+        num = pd.to_numeric(best["_v"], errors="coerce")
+        best = best.assign(_n=num).sort_values(["_n", "_v"])
+        out[p.replace("param_clf__", "").replace("param_", "")] = [
+            {"value": v, "mean": float(m), "std": float(sd) if scol in best else 0.0}
+            for v, m, sd in zip(best["_v"], best[mcol], best[scol] if scol in best else [0] * len(best))]
+    return out
 
 
 def presets() -> dict:
@@ -512,6 +542,9 @@ def analyze_capture(path: Path, filename: str, profile: str, model_key: str | No
     return clean_json(capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profile, threshold))
 
 
+MAX_FLOWS_RETURNED = 20_000      # au-delà, le tableau est tronqué (le CSV téléchargeable reste complet)
+
+
 def capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profile, threshold) -> dict:
     att = pred[pred["prediction"] == 1]
     cat_counts = pred["categorie_predite"].value_counts().reindex(C.ATTACK_CATEGORIES).fillna(0).astype(int)
@@ -538,7 +571,9 @@ def capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profil
         "timeline": {"t": (pred["stime"].astype(float) - t0).round(2).tolist() if "stime" in pred else [],
                      "proba": pred["proba_attaque"].round(4).tolist(),
                      "cat": pred["categorie_predite"].tolist(), "id": pred["flow_id"].tolist()},
-        "flows": records(pred[[c for c in cols if c in pred]].round(5)),
+        "flows": records(pred[[c for c in cols if c in pred]].head(MAX_FLOWS_RETURNED).round(5)),
+        "flows_truncated": bool(len(pred) > MAX_FLOWS_RETURNED),
+        "true_counts": (pred["true_attack_cat"].value_counts().to_dict() if "true_attack_cat" in pred else None),
         "truth": truth,
     }
 
@@ -576,3 +611,103 @@ def dendrogram_payload(method: str = "ward", p: int = 30) -> dict:
         return {}
     d = dendrogram(lk[method], truncate_mode="lastp", p=p, no_plot=True)
     return clean_json({"icoord": d["icoord"], "dcoord": d["dcoord"], "labels": d["ivl"], "method": method})
+
+
+# ---------------------------------------------------------------------------
+# Qualité des données (doublons, conflits d'étiquettes, valeurs extrêmes, fuite train/test)
+# ---------------------------------------------------------------------------
+def _row_hash(df: pd.DataFrame, cols) -> pd.Series:
+    return pd.util.hash_pandas_object(df[cols], index=False)
+
+
+QUALITY_FILE = C.METRICS_DIR / "data_quality.json"
+
+
+@lru_cache(maxsize=1)
+def data_quality() -> dict:
+    """Résultats mis en cache sur disque (reports/metrics/data_quality.json) : calcul unique (~10 s)."""
+    if QUALITY_FILE.exists() and QUALITY_FILE.stat().st_mtime >= max(
+            (p.stat().st_mtime for p in (C.SAMPLE_FILE, C.CLEAN_FILE, C.TRAIN_FILE) if p.exists()), default=0):
+        return _read_json(QUALITY_FILE)
+    out = compute_data_quality()
+    try:
+        QUALITY_FILE.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass                                    # dossier en lecture seule : on garde le résultat en mémoire
+    return out
+
+
+def compute_data_quality() -> dict:
+    meta = split_meta()
+    rs, rep = meta.get("raw_stats", {}), meta.get("cleaning_report", {})
+    out = {"cleaning": rep, "before": rs.get("sample_counts", {}), "after": rep.get("class_counts", {})}
+    key = C.FEATURES + [C.TARGET_MULTI]
+    if C.SAMPLE_FILE.exists():
+        raw = clean_dataframe(pd.read_csv(C.SAMPLE_FILE, low_memory=False))   # mêmes règles que le nettoyage
+        dup = raw.duplicated(subset=key)
+        out["duplicates"] = {"rows": int(len(raw)), "extra_copies": int(dup.sum()),
+                             "rows_in_groups": int(raw.duplicated(subset=key, keep=False).sum()),
+                             "distinct_rows": int((~dup).sum())}
+        dup_by_cat = raw.loc[dup, "attack_cat"].value_counts()
+        out["duplicates_by_category"] = {c: int(dup_by_cat.get(c, 0)) for c in C.ATTACK_CATEGORIES}
+    if C.CLEAN_FILE.exists():
+        clean = pd.read_csv(C.CLEAN_FILE, low_memory=False)
+        clean["_h"] = _row_hash(clean, C.FEATURES)
+        g = clean.groupby("_h")
+        n_lab = g["attack_cat"].nunique()
+        conf = clean[clean["_h"].isin(n_lab[n_lab > 1].index)]
+        groups = (conf.groupby("_h").agg(lignes=("attack_cat", "size"),
+                                         categories=("attack_cat", lambda s: " / ".join(sorted(s.unique()))),
+                                         proto=("proto", "first"), service=("service", "first"),
+                                         state=("state", "first"), sbytes=("sbytes", "first"),
+                                         dbytes=("dbytes", "first"), sttl=("sttl", "first"))
+                  .sort_values("lignes", ascending=False).reset_index(drop=True))
+        pairs = groups["categories"].value_counts().head(15)
+        out["conflicts"] = {"n_groups": int(len(groups)), "n_rows": int(groups["lignes"].sum()),
+                            "pct_rows": float(groups["lignes"].sum() / len(clean)),
+                            "top_groups": records(groups.head(40)),
+                            "pairs": [{"categories": k, "groupes": int(v)} for k, v in pairs.items()]}
+    if C.TRAIN_FILE.exists() and C.TEST_FILE.exists():
+        tr = pd.read_csv(C.TRAIN_FILE, low_memory=False)
+        te = pd.read_csv(C.TEST_FILE, low_memory=False)
+        htr, hte = _row_hash(tr, C.FEATURES), _row_hash(te, C.FEATURES)
+        seen = hte.isin(set(htr))
+        lab = dict(zip(htr, tr[C.TARGET_MULTI]))
+        same_label = te.loc[seen, C.TARGET_MULTI].to_numpy() == np.array([lab[x] for x in hte[seen]])
+        by_cat = te.assign(seen=seen.to_numpy()).groupby(C.TARGET_MULTI)["seen"].agg(["sum", "size"])
+        out["overlap"] = {"test_rows": int(len(te)), "in_train": int(seen.sum()), "pct": float(seen.mean()),
+                          "same_label": int(same_label.sum()), "other_label": int((~same_label).sum()),
+                          "by_category": [{"categorie": c, "vus_en_train": int(by_cat.loc[c, "sum"]),
+                                           "total": int(by_cat.loc[c, "size"]),
+                                           "pct": float(by_cat.loc[c, "sum"] / by_cat.loc[c, "size"])}
+                                          for c in C.ATTACK_CATEGORIES if c in by_cat.index]}
+        num = [c for c in C.NUMERIC_FEATURES if c in tr]
+        q = tr[num].quantile([0.5, 0.99])
+        p99 = []
+        for c in num:
+            above = int((tr[c] > q.loc[0.99, c]).sum())
+            if above:
+                p99.append({"feature": c, "mediane": float(q.loc[0.5, c]), "p99": float(q.loc[0.99, c]),
+                            "max": float(tr[c].max()), "n_au_dessus_p99": above,
+                            "pct_attaques_au_dessus": float(tr.loc[tr[c] > q.loc[0.99, c], C.TARGET_BINARY].mean())})
+        out["p99"] = sorted(p99, key=lambda r: -r["max"] / (r["p99"] or 1))
+    return clean_json(out)
+
+
+MAX_CSV_ROWS = 200_000
+
+
+def check_csv_size(path: Path) -> None:
+    """Refuse un CSV trop long (protège la mémoire du serveur) avant de le charger entièrement."""
+    with open(path, "rb") as f:
+        n = sum(1 for _ in f) - 1
+    if n <= 0:
+        raise ValueError("Le fichier CSV ne contient aucune ligne de données.")
+    if n > MAX_CSV_ROWS:
+        raise ValueError(f"CSV trop long : {n:,} lignes (maximum {MAX_CSV_ROWS:,}).".replace(",", " "))
+
+
+def csv_template() -> str:
+    """En-tête CSV attendu pour la prédiction par lot (47 colonnes UNSW-NB15 sans les cibles)."""
+    cols = [c for c in C.RAW_COLUMNS if c not in (C.TARGET_BINARY, C.TARGET_MULTI)]
+    return ",".join(cols) + "\n"
