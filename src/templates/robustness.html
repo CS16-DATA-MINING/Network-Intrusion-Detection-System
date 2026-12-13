@@ -84,7 +84,12 @@
   $('leak_text').innerHTML = `En CV standard, <b>${NIDS.pct(sm.cv_val_pct_seen_standard, 1)}</b> des lignes de validation ont un vecteur
     déjà présent dans les plis d'entraînement ; en CV par groupe : <b>${NIDS.pct(sm.cv_val_pct_seen_group, 1)}</b>.
     Le jeu d'entraînement contient ${NIDS.fmt(sm.train_unique_vectors)} vecteurs distincts pour ${NIDS.fmt(sm.train_rows)} lignes
-    (${NIDS.fmt(sm.train_conflicting_groups)} vecteurs portent plusieurs catégories).`;
+    (${NIDS.fmt(sm.train_conflicting_groups)} vecteurs portent plusieurs catégories).` +
+    (gcv.length ? (Math.min(...gcv.map((g) => g.delta)) > -0.005
+      ? ' <br><b>Lecture :</b> aucun modèle ne perd de score en CV par groupe : la CV standard n\'est <b>pas gonflée</b>. '
+        + 'Le score par groupe est même plus élevé en multi-classe : les vecteurs répétés portent des étiquettes contradictoires, '
+        + 'et les regrouper d\'un seul côté retire de la validation des erreurs inévitables (la CV standard est donc plutôt prudente).'
+      : ' <br><b>Lecture :</b> au moins un modèle perd du score en CV par groupe : la CV standard est légèrement optimiste.') : '');
   NIDS.table('t_group', gcv, [{ key: 'name', label: 'Modèle' }, { key: 'task', label: 'Tâche' },
     { key: 'cv_standard_mean', label: 'CV standard' }, { key: 'cv_group_mean', label: 'CV par groupe' },
     { key: 'delta', label: 'Écart', fmt: (v) => (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + ' pts' }]);
