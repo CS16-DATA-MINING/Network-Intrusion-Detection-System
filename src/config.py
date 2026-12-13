@@ -5,6 +5,7 @@ Le schéma des features est défini dans ``src/features.py`` et ré-exporté ici
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from src.features import (ATTACK_CATEGORIES, CATEGORICAL_FEATURES,  # noqa: F401
@@ -22,7 +23,8 @@ INTERIM_DIR = DATA_DIR / "interim"          # échantillon brut + jeu nettoyé
 PROCESSED_DIR = DATA_DIR / "processed"      # train.csv / test.csv
 SAMPLE_PCAP_DIR = DATA_DIR / "pcaps"        # PCAP de démonstration + vérité terrain
 
-MODELS_DIR = ROOT / "models"
+# NIDS_MODELS_DIR : autre dossier de modèles (utilisé par les tests : modèles jouets, cf. tests/toy_models.py)
+MODELS_DIR = Path(os.environ.get("NIDS_MODELS_DIR", ROOT / "models"))
 BINARY_MODEL_DIR = MODELS_DIR / "binaire"   # pipeline déployé (détection)
 MULTI_MODEL_DIR = MODELS_DIR / "multiclasse"  # pipeline déployé (catégorie)
 ALL_MODELS_DIR = MODELS_DIR / "all"         # tous les modèles comparés + registry.json
