@@ -597,7 +597,21 @@ d'anomalie ; choix du modèle, du profil et du seuil.</li>
 suspectes, détail et explication de chaque flux, export CSV, évaluation lorsqu'une vérité terrain est disponible.</li>
 <li>Pages <b>tests statistiques</b>, <b>modèles</b> (tableaux, ROC, PR, confusion, résultats de CV, seuil, tests de Friedman/McNemar),
 <b>explicabilité</b>, <b>non supervisé</b>, <b>règles d'association</b>, <b>génération des tuples</b> et <b>documentation</b> ; API REST JSON.</li>
+<li><b>Qualité des données</b> (doublons, étiquettes contradictoires, contrôle de fuite train/test), <b>prédiction par lot</b>
+(import d'un CSV de flux, export des prédictions) et <b>historique</b> des analyses dans une base SQLite locale.</li>
+<li><b>Robustesse & audits</b> : résultats de la section « Audits de robustesse du protocole ».</li>
 </ul>
+<p><b>Assistant.</b> Une bulle de discussion répond aux questions sur l'application, les variables, les attaques et les résultats.
+Conformément aux consignes, c'est un <b>outil d'assistance</b> : il ne rend jamais de verdict sur un flux, la détection restant
+faite par les modèles d'apprentissage. Par défaut, il associe la question à une intention connue (TF-IDF sur racines de mots) et
+répond avec les chiffres réels des résultats ; si une clé d'API est fournie (Groq, modèle <code>openai/gpt-oss-120b</code>), la
+question est transmise à un grand modèle de langage avec un contexte construit à partir des mêmes résultats, avec retour
+automatique au mode hors-ligne en cas d'erreur.</p>
+<p><b>Déploiement.</b> L'application est empaquetée dans une image Docker (<code>Dockerfile</code>, serveur gunicorn) et
+déployable gratuitement sur Render (<code>render.yaml</code>) directement depuis le dépôt GitHub. L'offre gratuite ne dispose que de
+512 Mo de mémoire : un mode léger (<code>NIDS_LIGHT=1</code>) remplace les modèles multi-classes les plus volumineux par XGBoost,
+le détecteur binaire (SVM) restant inchangé. Mesurée dans un conteneur limité à 512 Mo, l'application consomme environ 180 Mo
+au repos et 245 Mo en pic, toutes pages, prédictions, lots CSV et analyses PCAP confondus.</p>
 <p>Les erreurs sont gérées explicitement (fichier vide, format non supporté, feature manquante, fichier trop volumineux).
 Une suite de tests <code>pytest</code> couvre l'extracteur, le prétraitement, les algorithmes implémentés (PAM, DIANA, Apriori,
 Benjamini-Hochberg) et chaque page et route de l'application ; sans les vrais modèles (intégration continue), elle s'exécute
