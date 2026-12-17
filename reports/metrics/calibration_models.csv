@@ -1,0 +1,21 @@
+profile,key,name,brier,ece,deployed
+full,xgboost,XGBoost,0.007778927218168974,0.0017653444942128476,False
+full,hist_gb,Gradient Boosting (histogrammes),0.007802208317511139,0.0019115893377455715,False
+full,voting,Vote souple (RF+ET+XGB),0.007872898193421265,0.0017747938129655872,False
+full,extra_trees,Extra Trees,0.008073042144756962,0.0026059002550150112,False
+full,random_forest,Random Forest,0.008126518307445487,0.0030031820755458526,False
+full,decision_tree,Arbre de décision (CART),0.008356982181950558,0.001328589282025501,False
+full,stacking,Stacking (RF+ET+XGB → LR),0.00843670994996629,0.002515058170854483,False
+full,logistic_regression,Régression logistique,0.008732580970122583,0.0046478557011470755,False
+full,svm,SVM (SVC),0.008858188135337699,0.00035819035586861077,True
+full,knn,K-NN,0.009107607225533873,0.005298158801155449,False
+full,lda,Analyse discriminante linéaire,0.012117146174857098,0.012130145228432617,False
+full,bernoulli_nb,Naïve Bayes de Bernoulli,0.055380796612501594,0.05821721702093616,False
+full,gaussian_nb,Naïve Bayes gaussien,0.05839182419328294,0.05894942383881227,False
+full,multinomial_nb,Naïve Bayes multinomial,0.06316408739737031,0.0601110582369333,False
+full,adaboost,AdaBoost,0.06619486431076822,0.2263734729151268,False
+portable,xgboost,XGBoost,0.008280971087515354,0.0018624939905029668,False
+portable,random_forest,Random Forest,0.00839197841573124,0.002641375110948896,True
+portable,decision_tree,Arbre de décision (CART),0.009101313432321923,0.001675564627637028,False
+portable,knn,K-NN,0.010158834483514076,0.009475298499287979,False
+portable,gaussian_nb,Naïve Bayes gaussien,0.08700183292933326,0.08804338846071905,False
