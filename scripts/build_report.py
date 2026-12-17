@@ -106,6 +106,149 @@ def best_row(task, profile="full"):
     return m[m.key == reg["best"][profile][task]].iloc[0]
 
 
+def calibration_part() -> str:
+    cal = rob.get("calibration")
+    if not cal:
+        return ""
+    ext = sum(r["n"] for r in cal["rows"] if r["bin_low"] < 0.05 or r["bin_high"] > 0.95) / cal["n"]
+    high = "" if cal["observed_above_95"] is None else (
+        f" Parmi les {num(cal['n_above_95'])} flux annoncés à 95 % ou plus, {pct(cal['observed_above_95'])} sont de vraies attaques.")
+    verdict = ("En moyenne, les probabilités affichées sont donc <b>fiables</b>" if cal["ece"] < 0.02 else
+               "Les probabilités affichées doivent donc être lues <b>avec prudence</b>")
+    return f"""<h3>Calibration des probabilités</h3>
+<p>L'application affiche une probabilité d'attaque : il faut vérifier qu'elle correspond à une fréquence réelle (Niculescu-Mizil &
+Caruana, 2005). Sur le jeu de test, le modèle binaire déployé ({cal['model']}) obtient un score de Brier (1950) de
+{num(cal['brier'])}, contre {num(cal['brier_reference'])} en annonçant toujours la proportion d'attaques, et un écart moyen
+annoncé / observé (ECE) de {num(cal['ece'])}.{high}</p>
+{fig("03_calibration", "Courbe de calibration du modèle binaire déployé (n = nombre de flux par intervalle).", "62%")}
+<p>{verdict}, avec deux limites. {pct(ext, 1)} des flux tombent dans les deux intervalles extrêmes : les points intermédiaires reposent
+sur trop peu de flux pour être interprétés. De plus, cette calibration vaut pour la proportion d'attaques du jeu de test
+({pct(cal['prevalence'], 1)}) ; sur un réseau réel, où les attaques sont bien plus rares, il faudrait recalibrer le modèle.</p>"""
+
+
+def noise_part() -> str:
+    nz = rob.get("noise")
+    if not nz:
+        return ""
+    d = pd.DataFrame(nz["rows"])
+    top = max(nz["levels"])
+    d["task_fr"] = d["task"].map({"binary": "binaire (F1)", "multiclass": "multi-classe (F1-macro)"})
+    d["name"] = d["name"] + d["deployed"].map({True: " (déployé)", False: ""})
+    w = d.pivot_table(index=["task_fr", "name"], columns="noise", values="f1_mean", sort=False)
+    w.columns = [f"n{100 * c:.0f}" for c in w.columns]
+    last = d[d.noise == top].set_index(["task_fr", "name"])
+    w["drop"], w["cont"] = 100 * last["drop"], 100 * last["drop_continuous"]
+    w = w.reset_index()
+    levels = {f"n{100 * x:.0f}": f"Bruit {100 * x:.0f} %" for x in [0.0, *nz["levels"]]}
+    dep = last[last.deployed].reset_index().set_index("task")
+    b, m = dep.loc["binary"], dep.loc["multiclass"]
+
+    def sentence(r, label):
+        loss, cont = 100 * r["drop"], 100 * r["drop_continuous"]
+        if loss < 1:
+            return f"Le modèle {label} est <b>stable</b> (perte de {num(loss, 2)} point à {100 * top:.0f} % de bruit)."
+        s = f"Le modèle {label} est <b>sensible</b> : il perd {num(loss, 1)} points à {100 * top:.0f} % de bruit"
+        if cont < loss / 4:
+            s += (f", mais seulement {num(cont, 2)} point si seules les features continues sont bruitées. Sa fragilité vient donc des "
+                  f"{len(nz['integer_features'])} features entières (TTL, tailles, compteurs), dont il exploite les valeurs exactes")
+        return s + "."
+    return f"""<h3>Résistance au bruit</h3>
+<p>Chaque feature numérique du test est multipliée par un bruit gaussien relatif de 1, 5 puis 10 % ({nz['repeats']} tirages, valeurs
+entières arrondies), sans ré-entraîner les modèles.</p>
+{cap("F1 / F1-macro selon le niveau de bruit, et perte à " + f"{100 * top:.0f} % (points)")}
+{table(w, {"task_fr": "Tâche", "name": "Modèle", **levels, "drop": "Perte", "cont": "Perte (continues seules)"}, {**{k: 4 for k in levels}, "drop": 2, "cont": 2}, small=True)}
+{fig("03_noise_robustness", "Performance sur le test selon le niveau de bruit.", "75%")}
+<p>{sentence(b, "binaire déployé")} {sentence(m, "multi-classe déployé")} Ce test est volontairement sévère : ces champs
+sont normalement lus sans erreur dans les en-têtes. Il montre toutefois qu'un réseau où les TTL ou les tailles de paquets diffèrent de
+ceux du banc de test peut dégrader l'identification de la catégorie d'attaque.</p>"""
+
+
+def drift_part() -> str:
+    dr = rob.get("drift")
+    if not dr:
+        return ""
+    d = pd.DataFrame(dr["rows"]).head(10)
+    res = ("Toutes les features sont <b>stables</b>" if dr["n_unstable"] == 0 else
+           f"{dr['n_unstable']} features sur {dr['n_features']} dépassent le repère de 0,1")
+    return f"""<h3>Dérive entre entraînement et test</h3>
+<p>L'indice PSI (<i>Population Stability Index</i>) compare la distribution de chaque feature entre les deux jeux (repères usuels :
+moins de 0,1 stable, plus de 0,25 dérive). {res} (PSI maximal : {num(dr['max_psi'])}).</p>
+{cap("Les 10 features les moins stables entre entraînement et test")}
+{table(d, {"feature": "Variable", "psi": "PSI", "level": "Niveau"}, {"psi": 5}, small=True)}
+<p>Ce résultat était attendu, car le découpage est aléatoire et stratifié : il valide le découpage, mais ne dit rien de la stabilité
+sur un autre réseau ou à une autre période.</p>"""
+
+
+def extra_audits_part() -> str:
+    """Seuil out-of-fold, vecteurs répétés, sous-groupes, règles, hiérarchique et rejet (vide si non calculés)."""
+    oo, nd, sg, rd, hi, cm = (rob.get(k) for k in ("oof_threshold", "near_duplicates", "subgroups", "rule_detector",
+                                                    "hierarchical", "calibration_models"))
+    out = []
+    if nd and nd.get("models"):
+        m = pd.DataFrame(nd["models"])
+        dep = m[m.deployed].iloc[0]
+        oth = m[~m.deployed]
+        gap_all = (dep.f1_macro_all - oth.f1_macro_all.max()) * 100
+        gap_un = (dep.f1_macro_unseen - oth.f1_macro_unseen.max()) * 100
+        m["name"] = m["name"] + m.deployed.map({True: " (déployé)", False: ""})
+        out.append(f"""<h3>Vecteurs répétés entre entraînement et test</h3>
+<p>Les doublons exacts (features <i>et</i> étiquette) sont supprimés avant le découpage. Un vecteur du test déjà présent dans
+l'entraînement y porte donc forcément une <b>autre</b> étiquette : c'est le cas de {num(nd['n_seen'])} flux de test
+({nd['n_seen_same_label']} avec la même étiquette). Un modèle qui mémorise se trompe alors à coup sûr, et un méta-modèle peut
+apprendre à exploiter ce biais.</p>
+{cap("F1-macro des modèles multi-classes sur tout le test et sur les vecteurs jamais vus à l'entraînement")}
+{table(m, {"name": "Modèle", "f1_macro_all": "Tout le test", "f1_macro_unseen": "Jamais vus", "accuracy_seen": "Justesse (déjà vus)"},
+       {"f1_macro_all": 4, "f1_macro_unseen": 4, "accuracy_seen": 3}, small=True)}
+<p>Sur tout le test, le modèle déployé devance le meilleur autre modèle de {num(gap_all, 2)} points ; sur les vecteurs jamais vus,
+l'écart est de {num(gap_un, 2)} point. <b>L'avance du stacking sur le test vient donc presque entièrement de ce biais</b>, pas
+d'une meilleure reconnaissance des familles. La sélection, faite sur la validation croisée, reste valable (le stacking y était
+déjà retenu), mais le F1-macro de test de {num(dep.f1_macro_all, 4)} surestime ce que le modèle ferait sur des flux nouveaux.</p>""")
+    if oo:
+        d0, d1, d2 = oo["rows"][:3]
+        out.append(f"""<h3>Seuil choisi en validation croisée</h3>
+<p>Le seuil de décision a été choisi sur des prédictions <i>out-of-fold</i> de l'entraînement ({num(oo['n_oof'])} flux), sans regarder
+le test. Le seuil qui maximise le F1 en CV ({num(d1['threshold'], 2)}) change le F1 de test de {num((d1['test_f1'] - d0['test_f1']) * 100, 3)}
+point : le seuil 0,5 est conservé. Viser moins de 1 % de fausses alertes exigerait un seuil de {num(d2['threshold'], 2)} et ferait
+tomber le rappel à {num(d2['test_recall'] * 100, 1)} % : ces flux normaux sont indiscernables d'attaques pour le modèle.</p>""")
+    if cm:
+        r = pd.DataFrame(cm["recalibration"])
+        out.append(f"""<h3>Calibration de tous les modèles et recalage</h3>
+<p>Le score de Brier des {len(cm['rows'])} modèles des deux profils est publié dans <code>calibration_models.csv</code>. Pour le
+modèle déployé, un recalage isotonique ou sigmoïde (ajusté sur les prédictions out-of-fold) ne change presque rien :</p>
+{table(r, {"method": "Recalage", "brier": "Brier", "ece": "ECE"}, {"brier": 5, "ece": 5}, small=True)}""")
+    if sg:
+        w = sg["worst_fpr"]
+        out.append(f"""<h3>Performance par sous-groupe</h3>
+<p>Le détecteur déployé a été évalué par protocole, service, état, taille de flux et TTL source (groupes d'au moins {sg['min_group']}
+flux). Le point faible est net : pour un TTL source de <b>{w['group']}</b>, {num(w['fpr'] * 100, 1)} % du trafic normal déclenche une
+fausse alerte. Le modèle associe presque ce TTL à une attaque ; c'est l'artefact du banc de test qui justifie le profil portable.</p>""")
+    if rd:
+        rr = pd.DataFrame(rd["rows"])
+        out.append(f"""<h3>Détecteur à base de règles</h3>
+<p>Les règles d'association ont été transformées en détecteur : {rd['k']} règles retenues sur {num(rd['n_candidates'])} candidates
+(sélection gloutonne sur l'entraînement), une alerte étant levée dès qu'une règle s'applique.</p>
+{cap("Détecteurs simples comparés aux modèles (jeu de test, binaire)")}
+{table(rr, {"name": "Détecteur", "precision": "Précision", "recall": "Rappel", "f1": "F1", "fpr": "FPR"},
+       {"precision": 4, "recall": 4, "f1": 4, "fpr": 4}, small=True)}
+<p>Une <b>seule</b> règle sur le TTL (<code>ct_state_ttl &gt; 0</code>) atteint déjà F1 = {num(rr.f1.iloc[1], 4)}. En binaire,
+UNSW-NB15 est donc presque résolu par un artefact du banc de test : un score élevé ne prouve pas que le modèle détecterait ces
+attaques sur un autre réseau.</p>""")
+    if hi:
+        h = pd.DataFrame(hi["rows"])
+        rj = pd.DataFrame(hi["reject"])
+        r5 = rj[rj.min_confidence == 0.5].iloc[0]
+        out.append(f"""<h3>Classifieur hiérarchique et option de rejet</h3>
+<p>Un classifieur en deux étapes (attaque ou non, puis famille entraînée sur les attaques seules) a été évalué avec les mêmes plis
+que la sélection des modèles.</p>
+{table(h, {"name": "Modèle", "cv_mean": "F1-macro (CV)", "cv_std": "Écart-type", "test_f1_macro": "F1-macro (test)"},
+       {"cv_mean": 4, "cv_std": 4, "test_f1_macro": 4}, small=True)}
+<p>Il gagne moins d'un point en CV sur XGBoost seul et reste sous le stacking : il n'est pas déployé. L'option de rejet est plus
+utile : si le modèle déployé s'abstient sous 50 % de confiance, il classe automatiquement {num(r5.coverage_attacks * 100, 1)} %
+des attaques, avec une famille exacte dans {num(r5.accuracy_attacks * 100, 1)} % des cas (contre
+{num(rj.accuracy_attacks.iloc[0] * 100, 1)} % sans rejet) ; le reste est laissé à l'analyste.</p>""")
+    return "".join(out)
+
+
 def robustness_section() -> str:
     """Section « Audits de robustesse » (vide si python -m src.run_robustness n'a pas été lancé)."""
     lk, rc, th, lt = rob.get("leakage"), rob.get("rare_classes"), rob.get("threshold_scan"), rob.get("latency")
@@ -161,7 +304,7 @@ l'écart est négligeable et le seuil déployé reste 0,5 (le choisir sur le tes
 aussi : temps de prédiction médian pour {num(lt['n_flows'])} flux, prétraitement compris.</p>
 {cap("Latence de prédiction (ms pour 1 000 flux, profil complet)")}
 {table(lat, {"name": "Modèle", "binary": "Binaire", "multiclass": "Multi-classe"}, {"binary": 1, "multiclass": 1}, small=True)}""")
-    out.append("</section>")
+    out += [calibration_part(), noise_part(), drift_part(), extra_audits_part(), "</section>"]
     return "\n".join(out)
 
 
@@ -184,7 +327,7 @@ def build() -> str:
     anom = pd.DataFrame(un.get("anomaly", []))
     rules = T("association_rules_class.csv")
     rules_c = T("association_rules_category.csv")
-    norm, mw, kw, chi = T("stat_normality.csv"), T("stat_mann_whitney.csv"), T("stat_kruskal_wallis.csv"), T("stat_chi2.csv")
+    _norm, mw, kw, chi = T("stat_normality.csv"), T("stat_mann_whitney.csv"), T("stat_kruskal_wallis.csv"), T("stat_chi2.csv")
     nb_best = mb[mb.key.isin(["gaussian_nb", "bernoulli_nb", "multinomial_nb"])].iloc[0]
     fr_b = ms.get("binary", {}).get("friedman", {})
     mc_b = ms.get("binary", {}).get("mcnemar", {})
@@ -230,7 +373,7 @@ de N. Moustafa (Argus + Bro-IDS + algorithmes 3.2 à 3.9), dont nous validons le
     a('<section><h2 class="nonum">Table des matières</h2><div id="toc"></div></section>')
 
     # ------------------------------------------------------------------ 1
-    a(f"""<section><h2>Introduction et problématique</h2>
+    a("""<section><h2>Introduction et problématique</h2>
 <p>Les systèmes de détection d'intrusions réseau (NIDS) surveillent le trafic pour signaler les activités malveillantes.
 Les approches par signatures (Snort, Suricata) ne détectent que des attaques connues ; les approches par apprentissage
 automatique apprennent à partir d'exemples étiquetés et peuvent généraliser à des variantes. Deux difficultés dominent :
@@ -661,11 +804,13 @@ rend le modèle réellement utilisable sur des captures, ce que démontre l'appl
 <li>M. B. Brown, A. B. Forsythe. Robust tests for the equality of variances. <i>Journal of the American Statistical Association</i>, 69(346), 1974.</li>
 <li>S. Kaufman, S. Rosset, C. Perlich, O. Stitelman. Leakage in data mining: formulation, detection, and avoidance. <i>ACM TKDD</i>, 6(4), 2012.</li>
 <li>H. He, E. A. Garcia. Learning from imbalanced data. <i>IEEE Transactions on Knowledge and Data Engineering</i>, 21(9), 2009.</li>
+<li>G. W. Brier. Verification of forecasts expressed in terms of probability. <i>Monthly Weather Review</i>, 78(1), 1950.</li>
+<li>A. Niculescu-Mizil, R. Caruana. Predicting good probabilities with supervised learning. <i>ICML</i>, 2005.</li>
 </ol></section>""")
     # annexe hyperparamètres
     hp = []
     for t in ("binary", "multiclass"):
-        for k, v in reg["models"]["full"][t].items():
+        for _k, v in reg["models"]["full"][t].items():
             hp.append({"task": "binaire" if t == "binary" else "multi-classe", "model": v["name"],
                        "params": ", ".join(f"{a}={b if not isinstance(b, float) else round(b, 4)}" for a, b in v["params"].items()) or "—"})
     a(f"""<section><h2 class="nonum">Annexe A — Hyperparamètres retenus</h2>

@@ -552,7 +552,7 @@ plt.tight_layout(); V.save(fig, '03_confusion_grid_binary'); plt.show()
     md("""
 ## 7. Analyse par famille d'algorithmes (résultats des recherches d'hyperparamètres)
 
-Les tables complètes de la CV sont dans `results/tables/cv_binary_full_<modèle>.csv`.
+Les tables complètes de la CV sont dans `reports/metrics/cv_binary_full_<modèle>.csv`.
 """),
     code("""
 def cv(key, task='binary'):
@@ -699,6 +699,53 @@ print(f"Seuil déployé 0,5 ; meilleur F1 descriptif {ts['best_f1']:.4f} au seui
 lat = pd.DataFrame(rob['latency']['rows'])
 lat = lat[lat.profile == 'full'].pivot_table(index='name', columns='task', values='ms_per_1000_flows').sort_values('binary')
 display(lat.round(1))
+"""),
+    md("""
+### 13.4 Calibration des probabilités
+Quand le modèle binaire déployé annonce « 95 % attaque », est-ce vrai 95 fois sur 100 ? On compare la probabilité annoncée à
+la fréquence observée. **Brier** : erreur quadratique moyenne des probabilités ; **ECE** : écart moyen annoncé / observé.
+"""),
+    code("""
+cal = rob['calibration']; cb = pd.DataFrame(cal['rows'])
+display(cb.round(4))
+print(f"Brier {cal['brier']:.4f} (référence, proportion d'attaques constante : {cal['brier_reference']:.4f}) ; ECE {cal['ece']:.4f}")
+print(f"Flux annoncés à 95 % ou plus : {cal['n_above_95']:,}, dont {cal['observed_above_95']:.2%} de vraies attaques")
+fig, ax = plt.subplots(figsize=(6, 4.2))
+ax.plot([0, 1], [0, 1], ls=':', color='grey', label='Calibration parfaite')
+ax.plot(cb.mean_predicted, cb.observed_rate, color=V.SERIES[0], marker='o', label=f"Modèle déployé ({cal['model']})")
+for p, o, n in zip(cb.mean_predicted, cb.observed_rate, cb.n):
+    ax.annotate(f'n={n}', (p, o), textcoords='offset points', xytext=(0, -14), ha='center', fontsize=7)
+ax.set_xlabel("Probabilité d'attaque annoncée"); ax.set_ylabel("Part réelle d'attaques"); ax.set_ylim(-0.08, 1.05); ax.legend(loc='lower right')
+ax.set_title('Courbe de calibration (test)'); V.save(fig, '03_calibration'); plt.show()
+"""),
+    md("""
+### 13.5 Résistance au bruit
+Les features numériques du test sont multipliées par un bruit gaussien relatif de 1, 5 puis 10 % (valeurs entières arrondies),
+**sans ré-entraîner**. `drop_continuous` est la perte quand seules les features continues sont bruitées : l'écart avec `drop`
+mesure la dépendance aux valeurs entières exactes (TTL, tailles, compteurs). Le test est volontairement sévère : ces champs
+sont normalement lus sans erreur dans les paquets.
+"""),
+    code("""
+nz = pd.DataFrame(rob['noise']['rows'])
+display(nz[['task', 'name', 'deployed', 'noise', 'f1_mean', 'f1_std', 'drop', 'drop_continuous']].round(4))
+fig, ax = plt.subplots(figsize=(8, 4))
+for i, ((t, k), d) in enumerate(nz.groupby(['task', 'key'], sort=False)):
+    dep = bool(d.deployed.iloc[0])
+    ax.errorbar(100 * d.noise, d.f1_mean, yerr=d.f1_std, marker='o', color=V.SERIES[i], ls='-' if dep else '--',
+                label=f"{d['name'].iloc[0]} ({'bin.' if t == 'binary' else 'multi'}{', déployé' if dep else ''})")
+ax.set_xlabel('Bruit relatif (%)'); ax.set_ylabel('F1 / F1-macro'); ax.set_xticks([0, 1, 5, 10]); ax.legend(fontsize=8)
+ax.set_title('Perte de performance sous bruit (test)'); V.save(fig, '03_noise_robustness'); plt.show()
+"""),
+    md("""
+### 13.6 Dérive train / test (PSI)
+Le *Population Stability Index* compare la distribution de chaque feature entre entraînement et test : < 0,1 stable ; 0,1 à 0,25
+à surveiller ; > 0,25 dérive. **Limite :** le découpage étant aléatoire et stratifié, un PSI faible est attendu ; il valide le
+découpage, pas la stabilité sur un autre réseau.
+"""),
+    code("""
+dr = pd.DataFrame(rob['drift']['rows'])
+display(dr.head(10).round(5))
+print(f"PSI maximal {rob['drift']['max_psi']:.4f} ; features au-dessus de 0,1 : {rob['drift']['n_unstable']}/{rob['drift']['n_features']}")
 """),
     md("""
 ## 14. Conclusion
