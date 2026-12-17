@@ -9,6 +9,15 @@
       "size_bytes": 62991641,
       "sha256": "1a34258e855ba583dad2f73b96def443d378fde5e9e5db356c476135db78b2c7",
       "gdrive_id": ""
+    },
+    {
+      "file": "multiclass_full_extra_trees.joblib",
+      "name": "Extra Trees",
+      "task": "multiclass",
+      "profile": "full",
+      "size_bytes": 50501749,
+      "sha256": "612cba2c92f6a2f12b615ad291275808470f36d9b4f5dbb5fc60c10293ede225",
+      "gdrive_id": ""
     }
   ]
 }
