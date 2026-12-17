@@ -43,6 +43,7 @@ def build(dest: Path, frac: float = 0.08) -> Path:
     import numpy as np
 
     from src import config as C
+    from src.integrity import schema_hash
     from src.evaluate import binary_metrics, multiclass_metrics, scores_of
     from src.models import make_pipeline, model_specs
     from src.preprocessing import feature_frame
@@ -55,11 +56,11 @@ def build(dest: Path, frac: float = 0.08) -> Path:
     test = _sample(pd.read_csv(C.TEST_FILE, low_memory=False), C.TARGET_MULTI, frac, 1)
     cat_idx = {c: i for i, c in enumerate(C.ATTACK_CATEGORIES)}
     specs = {s.key: s for s in model_specs()}
-    reg = {"class_names": list(C.ATTACK_CATEGORIES), "features": C.FEATURES, "ttl_features": C.TTL_FEATURES,
+    reg = {"toy": True, "schema_hash": schema_hash(), "class_names": list(C.ATTACK_CATEGORIES), "features": C.FEATURES, "ttl_features": C.TTL_FEATURES,
            "models": {}, "best": {}, "metrics": {}, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "time_s": {}, "versions": {"sklearn": sklearn.__version__, "pandas": pd.__version__,
                                       "numpy": np.__version__},
-           "train_rows": int(len(train)), "test_rows": int(len(test)), "toy": True}
+           "train_rows": int(len(train)), "test_rows": int(len(test))}
     Xtr, Xte = feature_frame(train), feature_frame(test)
     for profile in ("full", "portable"):
         drop = C.TTL_FEATURES if profile == "portable" else ()
@@ -105,7 +106,7 @@ def build(dest: Path, frac: float = 0.08) -> Path:
         row = next(r for r in reg["metrics"]["full"][task] if r["key"] == BEST)
         shutil.copyfile(all_dir / entry["file"], d / "pipeline.joblib")
         meta = {"task": task, "model_key": BEST, "model_name": entry["name"], "profile": "full",
-                "features": C.FEATURES, "categorical": C.CATEGORICAL_FEATURES,
+                "schema_hash": schema_hash(), "features": C.FEATURES, "categorical": C.CATEGORICAL_FEATURES,
                 "classes": ["Normal", "Attaque"] if task == "binary" else list(C.ATTACK_CATEGORIES),
                 "hyperparameters": entry["params"], "default_threshold": 0.5 if task == "binary" else None,
                 "cv_score": row["cv_mean"], "cv_std": 0.0, "cv_search_score": row["cv_mean"],

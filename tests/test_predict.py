@@ -96,7 +96,8 @@ def test_every_category_is_recognised_somewhere():
 
 def test_model_missing_from_profile_gives_clear_error():
     """AdaBoost n'existe qu'en profil complet : en portable, erreur lisible (pas un KeyError brut)."""
-    import pandas as pd, pytest
+    import pandas as pd
+    import pytest
     from src import config as C
     from src.models import load_registry, predict_flows
     reg = load_registry()

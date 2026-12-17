@@ -18,7 +18,7 @@ def client():
 
 
 @pytest.mark.parametrize("url", ["/", "/quality", "/eda", "/stats", "/models", "/importance", "/predict", "/batch", "/pcap", "/history",
-                                 "/clustering", "/rules", "/extractor", "/about"])
+                                 "/clustering", "/rules", "/extractor", "/about", "/robustness", "/api/docs"])
 def test_pages_render(client, url):
     r = client.get(url)
     assert r.status_code == 200 and b"NIDS" in r.data

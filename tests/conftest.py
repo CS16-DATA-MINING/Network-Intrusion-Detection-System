@@ -13,6 +13,8 @@ from pathlib import Path
 
 os.environ.setdefault("NIDS_DB", os.path.join(tempfile.mkdtemp(prefix="nids_test_"), "history.sqlite"))
 
+os.environ.setdefault("NIDS_RATE_LIMIT", "0")       # la limite de débit a son propre test
+
 ROOT = Path(__file__).resolve().parents[1]
 _REAL_REGISTRY = ROOT / "models" / "all" / "registry.json"
 _TRAIN = ROOT / "data" / "processed" / "train.csv"
