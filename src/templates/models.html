@@ -120,7 +120,7 @@
         return { barmode: 'group', bargap: 0.2, height: h,
           yaxis: { autorange: 'reversed' }, xaxis: { range: [x0, 1.0] }, margin: { l: 190, t: 30, b: 70 },
           legend: { orientation: 'h', x: 0, y: -0.04, yanchor: 'top' },
-          annotations: off.map((r) => ({ x: x0, y: r.model, xanchor: 'left', showarrow: false, font: { size: 11, color: '#898781' },
+          annotations: off.map((r) => ({ x: x0, y: r.model, xanchor: 'left', showarrow: false, font: { size: 11, color: NIDS.css('--muted') },
             text: ' hors échelle (' + metr[0][1] + ' = ' + (r[metr[0][0]] ?? 0).toFixed(2).replace('.', ',') + ')',
             hovertext: metr.map(([k, l]) => l + ' = ' + (r[k] ?? 0).toFixed(4)).join('<br>') })) };
       })());
@@ -133,11 +133,11 @@
       const withCurves = sorted.filter((r) => D.curves[r.key] && D.curves[r.key].roc);
       const top = withCurves.slice(0, 6).map((r) => r.key);
       NIDS.plot('c_roc', withCurves.map((r, i) => ({ type: 'scatter', mode: 'lines', name: `${r.model} (AUC ${r.roc_auc.toFixed(4)})`, x: D.curves[r.key].roc.fpr, y: D.curves[r.key].roc.tpr,
-        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : '#898781' }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'FPR %{x:.4f}<br>TPR %{y:.4f}<extra>' + r.model + '</extra>' }))
+        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : NIDS.css('--muted') }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'FPR %{x:.4f}<br>TPR %{y:.4f}<extra>' + r.model + '</extra>' }))
         .concat([{ type: 'scatter', mode: 'lines', x: [0, 1], y: [0, 1], line: { dash: 'dot', color: '#555', width: 1 }, name: 'Aléatoire', hoverinfo: 'skip' }]),
         { xaxis: { title: 'Taux de faux positifs', range: [0, 1] }, yaxis: { title: 'Taux de vrais positifs (rappel)', range: [0, 1.01] }, legend: { orientation: 'v', x: 0.42, y: 0.05, font: { size: 11 } } });
       NIDS.plot('c_pr', withCurves.map((r, i) => ({ type: 'scatter', mode: 'lines', name: `${r.model} (AP ${r.pr_auc.toFixed(4)})`, x: D.curves[r.key].pr.recall, y: D.curves[r.key].pr.precision,
-        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : '#898781' }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'Rappel %{x:.4f}<br>Précision %{y:.4f}<extra>' + r.model + '</extra>' })),
+        line: { width: 2, color: i < 8 ? NIDS.SERIES[i % 8] : NIDS.css('--muted') }, visible: top.includes(r.key) ? true : 'legendonly', hovertemplate: 'Rappel %{x:.4f}<br>Précision %{y:.4f}<extra>' + r.model + '</extra>' })),
         { xaxis: { title: 'Rappel', range: [0, 1] }, yaxis: { title: 'Précision', range: [0, 1.01] }, legend: { orientation: 'v', x: 0.02, y: 0.05, font: { size: 11 } } });
     }
     // sélecteurs
@@ -162,7 +162,7 @@
       const best = rk[0][1];
       NIDS.plot('c_ranks', [{ type: 'bar', orientation: 'h', y: rk.map((x) => lab(x[0])), x: rk.map((x) => x[1]), marker: { color: rk.map((x) => x[1] - best <= fr.critical_difference ? NIDS.SERIES[0] : '#5a6270') },
         hovertemplate: '%{y}<br>rang moyen %{x:.2f}<extra></extra>' }], { yaxis: { autorange: 'reversed' }, xaxis: { title: 'Rang moyen (1 = meilleur) — bleu : non distinguable du 1er (Nemenyi)' }, margin: { l: 190 },
-        shapes: [{ type: 'line', x0: best + fr.critical_difference, x1: best + fr.critical_difference, yref: 'paper', y0: 0, y1: 1, line: { color: '#fab219', dash: 'dot' } }] });
+        shapes: [{ type: 'line', x0: best + fr.critical_difference, x1: best + fr.critical_difference, yref: 'paper', y0: 0, y1: 1, line: { color: NIDS.css('--warning'), dash: 'dot' } }] });
       const fs = D.fold_scores;
       NIDS.plot('c_folds', Object.keys(fs).filter((k) => k !== 'zero_r').map((k) => ({ type: 'box', name: lab(k), y: fs[k], boxpoints: 'all', jitter: 0.3, marker: { color: NIDS.SERIES[0], size: 5 }, line: { width: 1.5 } })),
         { showlegend: false, xaxis: { tickangle: -35 }, yaxis: { title: task === 'binary' ? 'F1 par pli' : 'F1-macro par pli' }, margin: { b: 120 } });
@@ -170,7 +170,7 @@
         { key: 'p_value', label: 'p', fmt: 4 }, { key: 'p_holm', label: 'p (Holm)', fmt: 4 }, { key: 'significant', label: 'Signif.', fmt: (v) => v ? 'oui' : 'non' }], { maxHeight: '220px' });
     }
     NIDS.plot('c_time', [{ type: 'scatter', mode: 'markers+text', x: rows.map((r) => Math.max(r.fit_time_s, 0.01)), y: rows.map((r) => r[m]), text: rows.map((r) => r.model), textposition: 'top center',
-      textfont: { size: 10, color: '#c3c2b7' }, marker: { size: 10, color: NIDS.SERIES[0], line: { color: '#151a21', width: 2 } }, hovertemplate: '%{text}<br>fit %{x:.1f} s<br>score %{y:.4f}<extra></extra>' }],
+      textfont: { size: 10, color: NIDS.css('--text-2') }, marker: { size: 10, color: NIDS.SERIES[0], line: { color: NIDS.css('--surface'), width: 2 } }, hovertemplate: '%{text}<br>fit %{x:.1f} s<br>score %{y:.4f}<extra></extra>' }],
       { xaxis: { type: 'log', title: "Temps d'ajustement final (s, log)" }, yaxis: { title: task === 'binary' ? 'F1 test' : 'F1-macro test' } });
     if (task === 'binary' && profile === 'full' && D.learning_curves) {
       const tr = [];
@@ -206,7 +206,7 @@
     if (!p || !vc[p]) { Plotly.purge('c_vc'); return; }
     const pts = vc[p];
     NIDS.plot('c_vc', [{ type: 'scatter', mode: 'lines+markers', x: pts.map((r) => r.value), y: pts.map((r) => r.mean),
-      error_y: { type: 'data', array: pts.map((r) => r.std), visible: true, color: '#898781' }, line: { color: NIDS.SERIES[0], width: 2 },
+      error_y: { type: 'data', array: pts.map((r) => r.std), visible: true, color: NIDS.css('--muted') }, line: { color: NIDS.SERIES[0], width: 2 },
       hovertemplate: p + ' = %{x}<br>CV %{y:.4f}<extra></extra>' }],
       { xaxis: { title: p, type: 'category' }, yaxis: { title: 'Score CV moyen (± écart-type)' } });
   }

@@ -26,6 +26,8 @@
       <div class="field"><label>Profil de modèle</label><div class="seg" id="prof_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable (sans TTL)</button></div></div>
       <div class="field"><label>Modèle binaire</label><select id="model"></select></div>
       <div class="field"><label>Features ct_* (fenêtre de 100)</label><select id="ct_mode"><option value="block">Blocs (thèse, Alg. 3.7)</option><option value="sliding">Fenêtre glissante</option></select></div>
+      <div class="field"><label for="window">Connexions par fenêtre</label><input type="number" id="window" min="10" max="1000" value="100" title="Taille des fenêtres des features ct_* (100 dans la thèse : toute autre valeur s'écarte des données d'entraînement)"></div>
+      <div class="field"><label for="idle">Inactivité max. (s)</label><input type="number" id="idle" min="1" max="3600" value="60" title="Un flux silencieux plus longtemps est terminé ; la suite forme un nouveau flux"></div>
       <div class="field"><label>Seuil d'alerte : <b id="thr_v">0,50</b></label><input type="range" id="thr" min="0.05" max="0.95" step="0.01" value="0.5"></div>
       <button class="btn primary" id="run" disabled>Analyser</button>
     </div>
@@ -36,6 +38,7 @@
 <div id="error"></div>
 
 <div id="results" class="hidden">
+  <div id="drift" class="section"></div>
   <div class="grid g5 section" id="kpis"></div>
   <div id="truth" class="card section hidden">
     <div class="card-head"><h2>Évaluation sur la vérité terrain</h2><span class="badge info">labels connus</span></div>
@@ -43,7 +46,20 @@
   </div>
   <div class="grid g2 section">
     <div class="card"><div class="card-head"><h2>Catégories prédites</h2></div><div id="c_cat" class="chart"></div></div>
-    <div class="card"><div class="card-head"><h2>Chronologie des flux</h2><span class="hint">P(attaque) selon l'heure de début</span></div><div id="c_time" class="chart"></div></div>
+    <div class="card"><div class="card-head"><h2>Chronologie des flux</h2><span class="hint">P(attaque) selon l'heure de début</span></div><div id="c_time" class="chart"></div>
+      <div class="player"><button class="btn small" id="pl_play" aria-label="Lire la chronologie">▶ Lire</button>
+        <select id="pl_speed" aria-label="Durée de lecture"><option value="30">en 30 s</option><option value="15" selected>en 15 s</option><option value="5">en 5 s</option></select>
+        <input type="range" id="pl_pos" min="0" max="1000" value="1000" aria-label="Position dans la capture"><span class="hint" id="pl_info" aria-live="off"></span></div></div>
+  </div>
+  <div class="card section">
+    <div class="card-head"><h2>File d'alertes à examiner</h2><span class="hint">regroupées par source et par famille</span></div>
+    <div class="callout"><b>Priorité</b> = P(attaque) × gravité de la famille × score d'anomalie. La gravité est un choix d'analyste
+      (vers, shellcode et backdoor d'abord), pas un résultat appris : ce classement met en avant les alertes les plus
+      <i>graves</i>, pas forcément les plus certaines.</div>
+    <div class="field" style="max-width:420px"><label for="budget">Alertes que l'analyste peut examiner : <b id="budget_v"></b></label>
+      <input type="range" id="budget" min="5" max="200" step="5" value="50" style="width:100%"></div>
+    <p class="hint" id="budget_txt"></p>
+    <div id="t_triage"></div>
   </div>
   <div class="grid g3 section">
     <div class="card span2"><div class="card-head"><h2>IP sources suspectes</h2></div><div id="t_src"></div></div>
@@ -89,6 +105,7 @@
     const fd = new FormData();
     if (demo) fd.append('demo', demo); else fd.append('file', file);
     fd.append('profile', profile); fd.append('model', $('model').value); fd.append('threshold', $('thr').value); fd.append('ct_mode', $('ct_mode').value);
+    fd.append('window', $('window').value); fd.append('idle_timeout', $('idle').value);
     let k = 0; const tick = setInterval(() => { if (k < 3) prog(++k); }, 350);
     document.querySelectorAll('[data-demo],#run').forEach((b) => b.disabled = true);
     try {
@@ -118,14 +135,17 @@
     const ce = Object.entries(cc).sort((a, b) => b[1] - a[1]);
     NIDS.plot('c_cat', [{ type: 'bar', orientation: 'h', y: ce.map((x) => x[0]), x: ce.map((x) => x[1]), marker: { color: ce.map(([c]) => c === 'Normal' ? NIDS.STATUS.normal : NIDS.STATUS.attack) },
       text: ce.map((x) => x[1]), textposition: 'outside', hovertemplate: '%{y} : %{x} flux<extra></extra>' }], { yaxis: { autorange: 'reversed' }, margin: { l: 150, r: 40 } });
+    stopPlayer(); $('pl_pos').value = 1000; $('pl_info').textContent = '';
+    if (!local) $('drift').innerHTML = NIDS.driftBanner(R.drift, R.profile);
+    drawTriage();
     const tl = R.timeline;
     const byLab = (lab) => fl.map((f, i) => [f, i]).filter(([f]) => f.prediction === lab);
     NIDS.plot('c_time', [[0, 'Normal', NIDS.STATUS.normal], [1, 'Attaque', NIDS.STATUS.attack]].map(([lab, n, col]) => {
       const ii = byLab(lab);
-      return { type: 'scattergl', mode: 'markers', name: n, x: ii.map(([, i]) => tl.t[i]), y: ii.map(([f]) => f.proba_attaque), text: ii.map(([f]) => `#${f.flow_id} ${f.srcip} → ${f.dstip}:${f.dsport}<br>${f.categorie_predite}`),
-        marker: { color: col, size: 8, opacity: 0.75, line: { color: '#151a21', width: 1 } }, hovertemplate: '%{text}<br>t = %{x:.1f} s · P = %{y:.3f}<extra></extra>' };
+      return { type: NIDS.scatterType(tl.t.length), mode: 'markers', name: n, x: ii.map(([, i]) => tl.t[i]), y: ii.map(([f]) => f.proba_attaque), text: ii.map(([f]) => `#${f.flow_id} ${f.srcip} → ${f.dstip}:${f.dsport}<br>${f.categorie_predite}`),
+        marker: { color: col, size: 8, symbol: lab ? 'x' : 'circle', opacity: 0.75, line: { color: NIDS.css('--surface'), width: lab ? 0 : 1 } }, hovertemplate: '%{text}<br>t = %{x:.1f} s · P = %{y:.3f}<extra></extra>' };
     }), { xaxis: { title: 'Secondes depuis le début de la capture' }, yaxis: { title: 'P(attaque)', range: [-0.03, 1.03] },
-      shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: Number($('thr').value), y1: Number($('thr').value), line: { color: '#fab219', dash: 'dot' } }] });
+      shapes: [thrLine()] });
     if (!local) {
       NIDS.table('t_src', R.top_src, [{ key: 'srcip', label: 'IP source' }, { key: 'flux', label: 'Flux en alerte' }, { key: 'proba_moy', label: 'P moyenne', fmt: 3 },
         { key: 'destinations', label: 'Destinations' }, { key: 'octets', label: 'Octets envoyés' }, { key: 'categories', label: 'Catégories' }]);
@@ -144,6 +164,60 @@
     }
     drawFlows();
   }
+  const thrLine = () => ({ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: Number($('thr').value), y1: Number($('thr').value), line: { color: '#fab219', dash: 'dot' } });
+  // lecture de la chronologie : un curseur avance, les compteurs suivent
+  let timer = null;
+  function stopPlayer() { clearInterval(timer); timer = null; $('pl_play').textContent = '▶ Lire'; }
+  function seek() {
+    if (!R || !R.timeline.t.length) return;
+    const t = R.timeline.t, n = Math.min(t.length, R.flows.length);
+    const t1 = t.reduce((a, b) => Math.max(a, b), 0), now = t1 * Number($('pl_pos').value) / 1000;
+    let seen = 0, alerts = 0, last = null;
+    for (let i = 0; i < n; i++) {
+      if (t[i] > now) continue;
+      seen++;
+      if (R.flows[i].prediction) { alerts++; if (last === null || t[i] >= t[last]) last = i; }
+    }
+    Plotly.relayout('c_time', { shapes: [thrLine(), { type: 'line', yref: 'paper', y0: 0, y1: 1, x0: now, x1: now, line: { color: NIDS.css('--accent'), width: 2 } }] });
+    const f = last === null ? null : R.flows[last];
+    $('pl_info').textContent = `t = ${now.toFixed(1)} s · ${NIDS.fmt(seen)} flux · ${NIDS.fmt(alerts)} alertes` + (f ? ` · dernière : ${f.categorie_predite} depuis ${f.srcip}` : '');
+  }
+  $('pl_pos').addEventListener('input', () => { stopPlayer(); seek(); });
+  $('pl_play').addEventListener('click', () => {
+    if (timer) return stopPlayer();
+    if (Number($('pl_pos').value) >= 1000) $('pl_pos').value = 0;
+    $('pl_play').textContent = '⏸ Pause';
+    timer = setInterval(() => {
+      const p = Number($('pl_pos').value) + 1000 / (Number($('pl_speed').value) * 8);
+      $('pl_pos').value = Math.min(p, 1000); seek();
+      if (p >= 1000) stopPlayer();
+    }, 125);
+  });
+  // triage : alertes classées par priorité, regroupées par (source, famille)
+  function drawTriage() {
+    const n = Number($('budget').value); $('budget_v').textContent = n;
+    const alerts = R.flows.filter((f) => f.prediction === 1).sort((a, b) => b.priorite - a.priorite);
+    const top = alerts.slice(0, n), groups = new Map();
+    top.forEach((f) => {
+      const k = f.srcip + '|' + f.categorie_predite;
+      const g = groups.get(k) || { srcip: f.srcip, famille: f.categorie_predite, priorite: 0, flux: 0, dst: new Set(), anomalie: 0, flow: f };
+      g.flux++; g.dst.add(f.dstip); g.priorite = Math.max(g.priorite, f.priorite); g.anomalie = Math.max(g.anomalie, f.score_anomalie || 0);
+      groups.set(k, g);
+    });
+    let txt = `${NIDS.fmt(top.length)} alerte(s) sur ${NIDS.fmt(alerts.length)}, réduites à ${groups.size} ligne(s).`;
+    if (top.length && 'true_attack_cat' in R.flows[0]) {
+      const isAtt = (f) => f.true_attack_cat && f.true_attack_cat !== 'Normal';
+      const total = R.flows.filter(isAtt).length, hit = top.filter(isAtt).length;
+      const byP = alerts.slice().sort((a, b) => b.proba_attaque - a.proba_attaque).slice(0, n).filter(isAtt).length;
+      txt += ` Précision sur ces alertes : ${NIDS.pct(hit / top.length)} (${NIDS.pct(byP / top.length)} en classant par P(attaque) seule) ; elles couvrent ${NIDS.pct(hit / Math.max(total, 1))} des vraies attaques.`;
+    }
+    $('budget_txt').textContent = txt;
+    NIDS.table('t_triage', [...groups.values()].map((g) => ({ ...g, destinations: g.dst.size })), [
+      { key: 'priorite', label: 'Priorité', fmt: 3 }, { key: 'srcip', label: 'Source' }, { key: 'famille', label: 'Famille' }, { key: 'flux', label: 'Alertes' },
+      { key: 'destinations', label: 'Destinations' }, { key: 'anomalie', label: 'Anomalie max.', fmt: 2 }],
+      { maxHeight: '320px', sortKey: 'priorite', rowClass: () => 'clickable attack', onRow: (g) => showFlow(g.flow) });
+  }
+  $('budget').addEventListener('input', () => R && drawTriage());
   function drawFlows() {
     const q = $('search').value.toLowerCase(), only = $('only_att').checked;
     const rows = R.flows.filter((f) => (!only || f.prediction === 1) && (!q || JSON.stringify(f).toLowerCase().includes(q)));

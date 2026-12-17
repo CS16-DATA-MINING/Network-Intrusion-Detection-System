@@ -24,6 +24,7 @@
 <div id="status"></div>
 
 <div id="results" class="hidden">
+  <div id="drift" class="section"></div>
   <div class="grid g5 section" id="kpis"></div>
   <div class="grid g2 section">
     <div class="card"><div class="card-head"><h2>Répartition des catégories prédites</h2></div><div id="c_dist" class="chart"></div></div>
@@ -61,6 +62,7 @@
   function show(R) {
     $('results').classList.remove('hidden');
     const t = R.truth;
+    $('drift').innerHTML = NIDS.driftBanner(R.drift, R.profile);
     const k = [['Flux', NIDS.fmt(R.n_flows), R.filename], ['Alertes', NIDS.fmt(R.n_attacks), NIDS.pct(R.pct_attacks, 1) + ' des flux'],
       ['Temps', `${(R.prediction_s * 1000).toFixed(0)} ms`, `${(1000 * R.prediction_s / Math.max(R.n_flows, 1)).toFixed(2)} ms / flux`],
       ['Rappel attaques', t ? NIDS.pct(t.recall, 2) : '—', t ? 'vérité terrain fournie' : 'pas de colonne label'],

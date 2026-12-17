@@ -140,7 +140,7 @@
     } else {
       const s = h.all;
       traces = [{ type: 'bar', name: 'Effectif', x: centers(s.edges), y: s.counts, marker: { color: NIDS.SERIES[0], opacity: 0.7 }, hovertemplate: `${lx} ≈ %{x:.3f}<br>%{y} flux<extra></extra>` },
-        { type: 'scatter', mode: 'lines', name: 'KDE', x: s.kde_x, y: s.kde_y, line: { color: '#f0efec', width: 2 }, hoverinfo: 'skip' }];
+        { type: 'scatter', mode: 'lines', name: 'KDE', x: s.kde_x, y: s.kde_y, line: { color: NIDS.css('--text'), width: 2 }, hoverinfo: 'skip' }];
     }
     NIDS.plot('c_hist', traces, { barmode: 'overlay', bargap: 0.04, xaxis: { title: lx }, yaxis: { title: 'Nombre de flux' } });
     NIDS.plot('c_box', d.box.map((b) => ({ type: 'box', name: b.cat, x: [b.cat], q1: [b.q1], median: [b.median], q3: [b.q3], lowerfence: [b.low], upperfence: [b.high],
@@ -160,8 +160,8 @@
     const idx = (lab) => s.label.map((l, i) => l === lab ? i : -1).filter((i) => i >= 0);
     NIDS.plot('c_scatter', [[0, 'Normal', NIDS.STATUS.normal], [1, 'Attaque', NIDS.STATUS.attack]].map(([lab, n, col]) => {
       const ii = idx(lab);
-      return { type: 'scattergl', mode: 'markers', name: n, x: ii.map((i) => s.x[i] + 1), y: ii.map((i) => s.y[i] + 1), text: ii.map((i) => s.cat[i]),
-        marker: { color: col, size: 7, opacity: 0.6, line: { color: '#151a21', width: 1 } }, hovertemplate: `%{text}<br>${s.x_var}=%{x}<br>${s.y_var}=%{y}<extra></extra>` };
+      return { type: NIDS.scatterType(s.x.length), mode: 'markers', name: n, x: ii.map((i) => s.x[i] + 1), y: ii.map((i) => s.y[i] + 1), text: ii.map((i) => s.cat[i]),
+        marker: { color: col, size: 7, opacity: 0.6, line: { color: NIDS.css('--surface'), width: 1 } }, hovertemplate: `%{text}<br>${s.x_var}=%{x}<br>${s.y_var}=%{y}<extra></extra>` };
     }), { xaxis: { type: 'log', title: `${s.x_var} + 1 (log)` }, yaxis: { type: 'log', title: `${s.y_var} + 1 (log)` } });
   }
   load();

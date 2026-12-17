@@ -1,24 +1,27 @@
 /* Utilitaires communs : thème des graphiques, tableaux, formats, requêtes. */
 const NIDS = (() => {
-  const css = getComputedStyle(document.documentElement);
-  const v = (n) => css.getPropertyValue(n).trim();
+  // couleur du thème courant (clair ou sombre), ex. css('--surface')
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const LIGHT = document.documentElement.dataset.theme === 'light';
   // Palette catégorielle sombre validée (ordre fixe, jamais cyclée au-delà de 8)
   const SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767'];
   const STATUS = { normal: '#0ca30c', attack: '#d03b3b', warning: '#fab219' };
-  const SEQ = [[0, '#151a21'], [0.15, '#0d366b'], [0.4, '#184f95'], [0.7, '#256abf'], [1, '#3987e5']];
-  const DIV = [[0, '#2a78d6'], [0.5, '#383835'], [1, '#e34948']];
+  const SEQ = LIGHT ? [[0, '#ffffff'], [0.15, '#d9e8fb'], [0.4, '#9fc5f3'], [0.7, '#5a9beb'], [1, '#256abf']]
+    : [[0, '#151a21'], [0.15, '#0d366b'], [0.4, '#184f95'], [0.7, '#256abf'], [1, '#3987e5']];
+  const DIV = [[0, '#2a78d6'], [0.5, LIGHT ? '#f1f1ee' : '#383835'], [1, '#e34948']];
   const CATS = ['Normal', 'Generic', 'Exploits', 'Fuzzers', 'DoS', 'Reconnaissance', 'Analysis', 'Backdoor', 'Shellcode', 'Worms'];
 
   function layout(extra = {}) {
+    const line = css('--axis'), axis = { gridcolor: css('--grid'), zerolinecolor: line, linecolor: line, tickcolor: line };
     const base = {
       paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'system-ui, -apple-system, Segoe UI, sans-serif', size: 12, color: '#c3c2b7' },
+      font: { family: 'system-ui, -apple-system, Segoe UI, sans-serif', size: 12, color: css('--text-2') },
       margin: { l: 56, r: 18, t: 18, b: 48 },
       colorway: SERIES,
-      xaxis: { gridcolor: '#2c2c2a', zerolinecolor: '#383835', linecolor: '#383835', tickcolor: '#383835', automargin: true },
-      yaxis: { gridcolor: '#2c2c2a', zerolinecolor: '#383835', linecolor: '#383835', tickcolor: '#383835', automargin: true },
+      xaxis: { ...axis, automargin: true },
+      yaxis: { ...axis, automargin: true },
       legend: { orientation: 'h', y: 1.1, x: 0, font: { size: 12 }, bgcolor: 'rgba(0,0,0,0)' },
-      hoverlabel: { bgcolor: '#1c232d', bordercolor: '#3a4554', font: { color: '#f0efec', size: 12 } },
+      hoverlabel: { bgcolor: css('--surface-2'), bordercolor: css('--axis'), font: { color: css('--text'), size: 12 } },
       bargap: 0.25,
     };
     return deepMerge(base, extra);
@@ -73,7 +76,7 @@ const NIDS = (() => {
         });
       }
       if (opts.limit) data = data.slice(0, opts.limit);
-      const head = cols.map((c) => `<th class="${c.num ? 'num' : ''}" data-k="${c.key}">${esc(c.label ?? c.key)}${sortKey === c.key ? (asc ? ' ▲' : ' ▼') : ''}</th>`).join('');
+      const head = cols.map((c) => `<th class="${c.num ? 'num' : ''}" data-k="${c.key}" scope="col" tabindex="0" aria-sort="${sortKey === c.key ? (asc ? 'ascending' : 'descending') : 'none'}">${esc(c.label ?? c.key)}${sortKey === c.key ? (asc ? ' ▲' : ' ▼') : ''}</th>`).join('');
       const body = data.map((r) => {
         const cls = opts.rowClass ? opts.rowClass(r) : '';
         const attrs = opts.rowAttr ? opts.rowAttr(r) : '';
@@ -89,11 +92,15 @@ const NIDS = (() => {
         }).join('') + '</tr>';
       }).join('');
       el.innerHTML = `<div class="table-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-      el.querySelectorAll('th').forEach((th) => th.addEventListener('click', () => {
-        const k = th.dataset.k;
-        if (sortKey === k) asc = !asc; else { sortKey = k; asc = false; }
-        render();
-      }));
+      const sortBy = (k) => { if (sortKey === k) asc = !asc; else { sortKey = k; asc = false; } render(); };
+      el.querySelectorAll('th').forEach((th) => {
+        th.addEventListener('click', () => sortBy(th.dataset.k));
+        th.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault(); const k = th.dataset.k; sortBy(k);
+          el.querySelector(`th[data-k="${CSS.escape(k)}"]`)?.focus();
+        });
+      });
       if (opts.onRow) el.querySelectorAll('tbody tr').forEach((tr, i) => tr.addEventListener('click', () => opts.onRow(data[i])));
     };
     render();
@@ -120,6 +127,20 @@ const NIDS = (() => {
     }));
     return () => el.querySelector('button.on')?.dataset.v;
   }
+  /* Bandeau : la capture ressemble-t-elle aux données d'entraînement ? */
+  function driftBanner(d, profile) {
+    if (!d || d.status === 'unavailable') return '';
+    if (d.status === 'too_few') return `<p class="hint">Dérive non évaluée : ${d.n} flux, il en faut au moins ${d.min}.</p>`;
+    const num = (x) => (x === null || x === undefined ? '—' : fmt(x, 3));
+    const ttl = d.ttl_drift.length && profile === 'full'
+      ? ` Les TTL (${d.ttl_drift.join(', ')}) diffèrent de ceux du banc de test : <b>préférez le profil portable</b>.` : '';
+    const head = d.level === 'ok' ? `<b>Capture proche des données d'entraînement</b> (${d.n_drift} feature(s) sur ${d.n_features} en dérive).`
+      : `<b>⚠ Capture ${d.level === 'high' ? 'très différente' : 'différente'} des données d'entraînement</b> : ${d.n_drift} features sur ${d.n_features} en dérive (PSI > 0,25). Les prédictions sont moins fiables.${ttl}`;
+    return `<div class="callout ${d.level === 'ok' ? '' : 'warn'}">${head}
+      <details><summary>Features les plus décalées</summary><div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Feature</th><th>PSI</th><th>KS</th><th>Médiane entraînement</th><th>Médiane capture</th></tr></thead><tbody>
+      ${d.top.map((r) => `<tr><td class="mono">${esc(r.feature)}</td><td class="num">${num(r.psi)}</td><td class="num">${num(r.ks)}</td><td class="num">${num(r.median_train)}</td><td class="num">${num(r.median_capture)}</td></tr>`).join('')}
+      </tbody></table></div><p class="hint">Une proportion d'attaques différente de celle de l'entraînement suffit aussi à créer une dérive.</p></details></div>`;
+  }
   function showError(el, err) {
     el = typeof el === 'string' ? document.getElementById(el) : el;
     if (el) el.innerHTML = `<div class="err">⚠ ${esc(err.message || err)}</div>`;
@@ -133,5 +154,7 @@ const NIDS = (() => {
       hovertemplate: 'Réel %{y} → prédit %{x}<br>%{text}<extra></extra>',
     }], { xaxis: { title: 'Classe prédite', side: 'bottom', gridcolor: 'rgba(0,0,0,0)' }, yaxis: { title: 'Classe réelle', autorange: 'reversed', gridcolor: 'rgba(0,0,0,0)' }, margin: { l: 110, b: 90, t: title ? 30 : 10 }, title: title ? { text: title, font: { size: 13 } } : undefined });
   }
-  return { SERIES, STATUS, SEQ, DIV, CATS, layout, plot, fmt, pct, esc, table, get, post, seg, showError, confusionHeatmap };
+  // nuage de points : SVG (marche partout) jusqu'à 3 000 points, WebGL au-delà
+  const scatterType = (n) => (n > 3000 ? 'scattergl' : 'scatter');
+  return { css, scatterType, driftBanner, SERIES, STATUS, SEQ, DIV, CATS, layout, plot, fmt, pct, esc, table, get, post, seg, showError, confusionHeatmap };
 })();

@@ -42,8 +42,8 @@
     NIDS.table('t_rules', rows, [{ key: 'antecedent', label: 'Si (antécédent)' }, { key: 'consequent', label: 'Alors (conséquent)' }, { key: 'support', label: 'Support', fmt: 4 },
       { key: 'confidence', label: 'Confiance', fmt: 4 }, { key: 'lift', label: 'Lift', fmt: 3 }, { key: 'leverage', label: 'Levier', fmt: 4 }, { key: 'conviction', label: 'Conviction', fmt: (v, r) => (v === null || v === undefined || v >= 999) && r.confidence >= 0.9999 ? '∞' : NIDS.fmt(v, 2) }],
       { sortKey: 'lift', maxHeight: '480px' });
-    NIDS.plot('c_sc', [{ type: 'scattergl', mode: 'markers', x: rows.map((r) => r.support), y: rows.map((r) => r.confidence), text: rows.map((r) => `${r.antecedent}<br>⇒ ${r.consequent}`),
-      marker: { color: rows.map((r) => r.lift), colorscale: NIDS.SEQ.slice(1).map(([p, col], i, a) => [i / (a.length - 1), col]), size: 9, line: { color: '#151a21', width: 1 }, colorbar: { title: 'lift', thickness: 10 } },
+    NIDS.plot('c_sc', [{ type: NIDS.scatterType(rows.length), mode: 'markers', x: rows.map((r) => r.support), y: rows.map((r) => r.confidence), text: rows.map((r) => `${r.antecedent}<br>⇒ ${r.consequent}`),
+      marker: { color: rows.map((r) => r.lift), colorscale: NIDS.SEQ.slice(1).map(([p, col], i, a) => [i / (a.length - 1), col]), size: 9, line: { color: NIDS.css('--surface'), width: 1 }, colorbar: { title: 'lift', thickness: 10 } },
       hovertemplate: '%{text}<br>support %{x:.3f} · confiance %{y:.3f}<extra></extra>' }], { xaxis: { title: 'Support' }, yaxis: { title: 'Confiance' } });
     const top = rows.slice().sort((a, b) => b.lift - a.lift).slice(0, 12).reverse();
     NIDS.plot('c_top', [{ type: 'bar', orientation: 'h', y: top.map((r, i) => `R${12 - i}`), x: top.map((r) => r.lift), text: top.map((r) => `${r.antecedent} ⇒ ${r.consequent}`),

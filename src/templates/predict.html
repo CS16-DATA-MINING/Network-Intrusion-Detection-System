@@ -41,6 +41,11 @@
       <div id="explain_text" class="callout"></div>
     </div>
     <div class="card section">
+      <div class="card-head"><h2>Que faudrait-il changer ?</h2><button class="btn small" id="cf_run">Chercher</button></div>
+      <p class="hint">Petits changements qui inversent la décision du modèle. <label><input type="checkbox" id="cf_ttl"> sans toucher aux TTL</label></p>
+      <div id="cf_out"></div>
+    </div>
+    <div class="card section">
       <div class="card-head"><h2>Vue non supervisée</h2></div>
       <div id="unsup"></div>
     </div>
@@ -73,7 +78,7 @@
   }).join('') + '</div>').join('');
   let profile = 'full';
   const names = Object.keys(presets);
-  $('presets').innerHTML = names.map((n, i) => `<span class="chip ${i === 0 ? 'on' : ''}" data-n="${n}">${n}</span>`).join('');
+  $('presets').innerHTML = names.map((n, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-n="${n}">${n}</button>`).join('');
   $('presets').querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => { $('presets').querySelectorAll('.chip').forEach((x) => x.classList.remove('on')); c.classList.add('on'); load(c.dataset.n); }));
   async function loadModels() {
     const ms = await NIDS.get(`/api/models/list?task=binary&profile=${profile}`);
@@ -97,6 +102,7 @@
     Object.values(GROUPS).flat().forEach((f) => { const el = $('f_' + f); features[f] = catOpts[f] ? el.value : (el.value === '' ? null : Number(el.value)); });
     const thr = Number($('thr').value);
     window._last = { features, model: $('model').value, profile, threshold: thr };
+    $('cf_out').innerHTML = '';
     let r;
     try { r = await NIDS.post('/api/predict', { features, model: $('model').value, profile, threshold: thr }); }
     catch (e) { return NIDS.showError('verdict', e); }
@@ -124,6 +130,22 @@
         <p class="hint">Isolation Forest entraîné uniquement sur le trafic normal : il détecte les écarts sans jamais avoir vu d'attaque (détection d'attaques inconnues / zero-day).</p>`;
     }
   }
+  $('cf_run').addEventListener('click', async () => {
+    if (!window._last) return;
+    const box = $('cf_out'), asked = window._last;
+    $('cf_run').disabled = true; box.innerHTML = '<div class="loading">Recherche…</div>';
+    try {
+      const r = await NIDS.post('/api/counterfactual', { ...asked, exclude_ttl: $('cf_ttl').checked });
+      if (asked !== window._last) { box.innerHTML = ''; return; }      // le flux a changé entre-temps
+      const was = r.label_before ? 'attaque' : 'normal', now = r.label_before ? 'normal' : 'attaque';
+      const rows = r.changes.map((c) => `<tr><td class="mono" title="${NIDS.esc(c.description)}">${c.feature}</td><td class="num">${NIDS.fmt(c.from, 3)}</td><td>→</td><td class="num"><b>${NIDS.fmt(c.to, 3)}</b></td></tr>`).join('');
+      box.innerHTML = `<p>${r.found ? `La décision passe de <b>${was}</b> à <b>${now}</b>` : `Décision inchangée (<b>${was}</b>) même après ${r.changes.length} changements`}
+        : P(attaque) ${NIDS.pct(r.proba_before, 1)} → ${NIDS.pct(r.proba_after, 1)}.</p>
+        ${rows ? `<div class="table-wrap"><table><tbody>${rows}</tbody></table></div>` : ''}
+        <p class="hint">Cette recherche explique le modèle : modifier une feature seule ne donne pas toujours un flux réseau réalisable.</p>`;
+    } catch (e) { NIDS.showError(box, e); }
+    finally { $('cf_run').disabled = false; }
+  });
   load(names[0]);
 })();
 </script>
