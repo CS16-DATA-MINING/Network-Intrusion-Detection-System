@@ -272,8 +272,8 @@ def match_ground_truth(flows: pd.DataFrame, labels: pd.DataFrame) -> pd.DataFram
 if __name__ == "__main__":
     from src import config as C
     C.ensure_dirs()
-    p, l = generate_demo_pcap(C.SAMPLE_PCAP_DIR / "demo_unsw_testbed.pcap")
-    print("PCAP :", p, "| vérité terrain :", l)
-    p, l = generate_demo_pcap(C.SAMPLE_PCAP_DIR / "demo_modern_ttl.pcap", seed=7,
+    p, lab = generate_demo_pcap(C.SAMPLE_PCAP_DIR / "demo_unsw_testbed.pcap")
+    print("PCAP :", p, "| vérité terrain :", lab)
+    p, lab = generate_demo_pcap(C.SAMPLE_PCAP_DIR / "demo_modern_ttl.pcap", seed=7,
                               testbed_ttl=False, n_normal=120, n_attack_each=8)
-    print("PCAP :", p, "| vérité terrain :", l)
+    print("PCAP :", p, "| vérité terrain :", lab)

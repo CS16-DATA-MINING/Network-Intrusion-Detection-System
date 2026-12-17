@@ -11,7 +11,8 @@ import socket
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO
+from collections.abc import Iterator
 
 # Noms de protocoles au format Argus / UNSW-NB15
 PROTO_NAMES = {
@@ -46,6 +47,8 @@ class Packet:
     icmp_code: int = -1
     pnum: int = -1          # numéro de protocole IP
     plen: int = -1          # longueur réelle de la charge utile L4 (d'après les en-têtes)
+    frag_id: int = -1       # identifiant IPv4 si le paquet est un fragment (-1 sinon)
+    frag_offset: int = 0    # position du fragment (0 = premier, seul à porter les ports)
 
 
 # Drapeaux TCP
@@ -147,7 +150,12 @@ def iter_frames(path: str | Path) -> Iterator[tuple[float, int, int, bytes]]:
         if len(head) < 4:
             raise PcapFormatError("Fichier vide ou trop court pour être un PCAP")
         if head == b"\x0a\x0d\x0d\x0a":
-            yield from _iter_pcapng(f, head)
+            try:
+                yield from _iter_pcapng(f, head)
+            except PcapFormatError:
+                raise
+            except (struct.error, IndexError, OverflowError, ValueError) as e:      # bloc trop court ou incohérent
+                raise PcapFormatError("Bloc pcapng corrompu") from e
         else:
             yield from _iter_pcap(f, head)
 
@@ -175,8 +183,12 @@ def _decode_l3(ethertype: int, data: bytes, ts: float, wirelen: int) -> Packet |
         l4 = data[ihl:total_len if total_len >= ihl else len(data)]
         first_fragment = (frag & 0x1FFF) == 0
         l4len = max(total_len - ihl, 0) if total_len >= ihl else len(l4)
-        return _decode_l4(pnum, l4 if first_fragment else b"", ts, wirelen, src, dst, ttl,
-                          l4len if first_fragment else 0)
+        p = _decode_l4(pnum, l4 if first_fragment else b"", ts, wirelen, src, dst, ttl,
+                       l4len if first_fragment else 0)
+        if frag & 0x3FFF:                     # bit « More Fragments » ou position non nulle
+            p.frag_id = struct.unpack("!H", data[4:6])[0]
+            p.frag_offset = frag & 0x1FFF
+        return p
     if ethertype == 0x86DD:
         if len(data) < 40:
             return None
@@ -264,10 +276,21 @@ def decode_frame(ts: float, wirelen: int, linktype: int, frame: bytes) -> Packet
 def read_packets(path: str | Path, max_packets: int | None = None) -> Iterator[Packet]:
     """Itère sur les paquets décodés d'un fichier de capture."""
     n = 0
+    ports: dict[tuple, tuple[int, int]] = {}
     for ts, wirelen, lt, frame in iter_frames(path):
         pkt = decode_frame(ts, wirelen, lt, frame)
         if pkt is None:
             continue
+        if pkt.frag_id >= 0:
+            # seul le premier fragment porte les ports : on les reporte sur les suivants, sinon ceux-ci
+            # formeraient un faux flux de port 0 (la charge utile n'est pas réassemblée)
+            k = (pkt.src, pkt.dst, pkt.proto, pkt.frag_id)
+            if pkt.frag_offset == 0:
+                if len(ports) > 10_000:
+                    ports.clear()
+                ports[k] = (pkt.sport, pkt.dport)
+            else:
+                pkt.sport, pkt.dport = ports.get(k, (0, 0))
         yield pkt
         n += 1
         if max_packets is not None and n >= max_packets:

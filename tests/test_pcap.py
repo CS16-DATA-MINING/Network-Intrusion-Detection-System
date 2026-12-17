@@ -164,3 +164,49 @@ def test_replay_roundtrip_reproduces_real_records(tmp_path):
     assert fid["sbytes"] >= 90 and fid["dur"] >= 95
     # capture tronquée (snaplen 96) : les tailles viennent des en-têtes IP
     assert flows["sbytes"].sum() > 0 and pcap.stat().st_size < 3_000_000
+
+
+# ------------------------------------------------------------------ fichiers abîmés et fragments
+def _pcapng(frame, n=4):
+    def block(btype, body):
+        ln = 12 + len(body)
+        return struct.pack("<II", btype, ln) + body + struct.pack("<I", ln)
+    body = frame + b"\0" * (-len(frame) % 4)
+    epb = block(6, struct.pack("<IIIII", 0, 0, 1000, len(frame), len(frame)) + body)
+    return (block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)) + block(1, struct.pack("<HHI", 1, 0, 65535)) + epb * n)
+
+
+@pytest.mark.parametrize("fmt", ["pcap", "pcapng"])
+def test_corrupt_files_never_crash(tmp_path, http_pcap, fmt):
+    """Octets modifiés ou fichier coupé (graine fixe) : des paquets ou PcapFormatError, jamais une autre exception."""
+    import random
+
+    from src.pcap.reader import PcapFormatError, read_packets
+    data = http_pcap.read_bytes() if fmt == "pcap" else _pcapng(tcp_frame(A, B, 1000, 80, 1, 0, SYN))
+    rng, path = random.Random(0), tmp_path / f"x.{fmt}"
+    for i in range(1500):
+        b = bytearray(data)
+        for _ in range(rng.randint(1, 6)):
+            b[rng.randrange(len(b))] = rng.randrange(256)
+        path.write_bytes(bytes(b[:rng.randrange(1, len(b))] if i % 2 else b))
+        try:
+            list(read_packets(path, max_packets=1000))
+        except PcapFormatError:
+            pass
+
+
+def test_fragments_keep_ports_of_first(tmp_path):
+    from src.pcap.reader import read_packets
+    from src.pcap.writer import write_pcap
+    full = udp_frame(A, B, 5000, 53, b"z" * 64)
+    eth, ip, l4 = full[:14], bytearray(full[14:34]), full[34:]
+
+    def frag(offset, more, payload):
+        h = bytearray(ip)
+        h[2:4] = struct.pack("!H", 20 + len(payload))
+        h[4:6] = struct.pack("!H", 77)
+        h[6:8] = struct.pack("!H", (0x2000 if more else 0) | offset // 8)
+        return eth + bytes(h) + payload
+    path = tmp_path / "frag.pcap"
+    write_pcap(path, [(1.0, frag(0, True, l4[:40])), (1.1, frag(40, False, l4[40:]))])
+    assert [(p.sport, p.dport) for p in read_packets(path)] == [(5000, 53)] * 2
