@@ -33,6 +33,7 @@ from sklearn.model_selection import (GridSearchCV, RandomizedSearchCV,
                                      StratifiedKFold, cross_val_score)
 
 from src import config as C
+from src.integrity import schema_hash
 from src.evaluate import (binary_metrics, confusion, curve_data,
                                     multiclass_metrics, scores_of, threshold_table)
 from src.models import ENSEMBLE_NAMES, make_ensembles, make_pipeline, model_specs
@@ -230,7 +231,7 @@ def start(resume: bool = True) -> tuple[dict, dict]:
     if resume and C.REGISTRY_FILE.exists() and CURVES_FILE.exists():
         return (json.loads(C.REGISTRY_FILE.read_text(encoding="utf-8")),
                 json.loads(CURVES_FILE.read_text(encoding="utf-8")))
-    registry = {"class_names": CLASS_NAMES, "features": C.FEATURES,
+    registry = {"class_names": CLASS_NAMES, "features": C.FEATURES, "schema_hash": schema_hash(),
                 "ttl_features": C.TTL_FEATURES, "models": {}, "best": {}, "metrics": {},
                 "created": time.strftime("%Y-%m-%d %H:%M:%S"), "time_s": {},
                 "versions": {"sklearn": sklearn.__version__, "xgboost": xgboost.__version__,
@@ -275,7 +276,7 @@ def deploy(registry: dict) -> dict:
         d.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(C.ALL_MODELS_DIR / entry["file"], d / "pipeline.joblib")
         meta = {"task": task, "model_key": key, "model_name": entry["name"], "profile": "full",
-                "features": C.FEATURES, "categorical": C.CATEGORICAL_FEATURES,
+                "features": C.FEATURES, "categorical": C.CATEGORICAL_FEATURES, "schema_hash": schema_hash(),
                 "classes": ["Normal", "Attaque"] if task == "binary" else CLASS_NAMES,
                 "hyperparameters": entry["params"], "default_threshold": 0.5 if task == "binary" else None,
                 "cv_score": row.get("cv_common_mean", row["cv_mean"]), "cv_std": row.get("cv_common_std", row["cv_std"]),

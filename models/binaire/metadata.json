@@ -3,6 +3,7 @@
   "model_key": "svm",
   "model_name": "SVM (SVC)",
   "profile": "full",
+  "schema_hash": "4da46c724e942637",
   "features": [
     "dur",
     "sbytes",

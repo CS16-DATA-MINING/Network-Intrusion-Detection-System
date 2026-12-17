@@ -2,7 +2,7 @@
 
 Usage :
     python scripts/download_data.py            # télécharge via l'API Kaggle puis vérifie
-    python scripts/download_data.py --check    # vérifie seulement data/raw/
+    python scripts/download_data.py --check    # vérifie seulement data/raw/ (lignes et SHA-256)
 
 Sources :
   * officielle : https://research.unsw.edu.au/projects/unsw-nb15-dataset
@@ -15,6 +15,7 @@ Téléchargement manuel : placer les 5 fichiers ci-dessus dans data/raw/.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ EXPECTED = {  # nombre de lignes attendu par fichier
     "UNSW-NB15_1.csv": 700_001, "UNSW-NB15_2.csv": 700_001,
     "UNSW-NB15_3.csv": 700_001, "UNSW-NB15_4.csv": 440_044,
 }
+MANIFEST = ROOT / "data" / "raw_sha256.json"      # empreintes des fichiers utilisés pour ce projet
 KAGGLE_SLUG = "mrwellsdavid/unsw-nb15"
 
 
@@ -36,6 +38,9 @@ def count_lines(p: Path) -> int:
 
 
 def check() -> bool:
+    sys.path.insert(0, str(ROOT))
+    from src.integrity import file_hash
+    hashes = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
     ok = True
     for name, n in EXPECTED.items():
         p = RAW / name
@@ -46,7 +51,10 @@ def check() -> bool:
         got = count_lines(p)
         flag = "✓" if abs(got - n) <= 2 else "≠"
         ok &= flag == "✓"
-        print(f"  {flag} {name} : {got:,} lignes (attendu {n:,})")
+        same = hashes.get(name) in (None, file_hash(p))
+        ok &= same
+        print(f"  {flag} {name} : {got:,} lignes (attendu {n:,})"
+              + ("" if name not in hashes else " ; SHA-256 conforme" if same else " ; SHA-256 DIFFÉRENT"))
     feat = RAW / "NUSW-NB15_features.csv"
     print(f"  {'✓' if feat.exists() else '✗'} NUSW-NB15_features.csv (dictionnaire des 49 colonnes)")
     return ok and feat.exists()

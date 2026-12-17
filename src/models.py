@@ -30,6 +30,7 @@ from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
 from src import config as C
+from src.integrity import check_schema
 from src.preprocessing import build_preprocessor, feature_frame
 
 RS = C.RANDOM_STATE
@@ -186,6 +187,7 @@ def load_registry() -> dict:
 @lru_cache(maxsize=32)
 def load_model(task: str, key: str, profile: str = "full"):
     reg = load_registry()
+    check_schema(reg)
     entry = reg["models"][profile][task][key]
     model = joblib.load(C.ALL_MODELS_DIR / entry["file"])
     encoder = None
@@ -202,6 +204,7 @@ def load_deployed(task: str = "binary"):
         raise FileNotFoundError(f"{d.name}/pipeline.joblib introuvable : exécutez le notebook 03 "
                                 "ou `python scripts/train.py`.")
     meta = json.loads((d / "metadata.json").read_text(encoding="utf-8"))
+    check_schema(meta)
     return joblib.load(d / "pipeline.joblib"), meta
 
 

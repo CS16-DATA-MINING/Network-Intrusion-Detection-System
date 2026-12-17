@@ -85,5 +85,9 @@
     "Backdoor": 376,
     "Shellcode": 291,
     "Worms": 34
+  },
+  "sha256": {
+    "train.csv": "c189fa1c168d0759f0ea4f75e903d97b8373e08acac58d8b77b3b5fa7bf77a32",
+    "test.csv": "f05e80c423ec2b4c5e2a99833c9bc337aa63918c34b1af06fc3854cc176cdecb"
   }
 }

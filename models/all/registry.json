@@ -11,6 +11,7 @@
     "Shellcode",
     "Worms"
   ],
+  "schema_hash": "4da46c724e942637",
   "features": [
     "dur",
     "sbytes",

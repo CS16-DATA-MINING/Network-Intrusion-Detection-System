@@ -11,6 +11,7 @@ import time
 from sklearn.model_selection import train_test_split
 
 from src import config as C
+from src.integrity import file_hash
 from src.preprocessing import clean_training_data, load_raw_sample, save_json
 
 
@@ -44,6 +45,7 @@ def main() -> dict:
         "stratify": C.TARGET_MULTI,
         "train_counts": train[C.TARGET_MULTI].value_counts().to_dict(),
         "test_counts": test[C.TARGET_MULTI].value_counts().to_dict(),
+        "sha256": {p.name: file_hash(p) for p in (C.TRAIN_FILE, C.TEST_FILE)},   # détecte un re-découpage
     }
     save_json(meta, C.SPLIT_META_FILE)
     print(f"[3/3] Split stratifié : train={len(train):,} test={len(test):,}")
