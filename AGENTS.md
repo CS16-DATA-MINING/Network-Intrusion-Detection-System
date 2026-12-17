@@ -23,14 +23,18 @@
 1. `python -m src.prepare_data` — stratified sample (60k normal + ≤8k per attack class, `random_state=42`), cleaning, 80/20 split stratified on `attack_cat`.
 2. **Training happens in notebook 03** (`src/train.py`: `start` → `train_task` per (task, profile) → `deploy`); `python scripts/train.py` runs the same code. Resumable (skips finished tasks). `NIDS_JOBS` controls parallelism (default 2: the dev machine has 8 GB RAM and was OOM-killed at higher values). Search budgets are deliberately reduced (see `src/models.py`).
 3. Notebooks 04–07 (`src.run_unsupervised`, `src.run_analysis` need trained models).
-   `python -m src.run_robustness` (audits: group CV, threshold scan, latency, rare classes, Brown-Forsythe) → `reports/metrics/robustness.json`,
+   `python -m src.run_robustness` (14 audits: group CV, threshold scan, latency, rare classes, Brown-Forsythe, calibration, noise, PSI drift + `src/robustness_extra.py`: OOF threshold, calibration of all models, near-duplicates/repeated vectors, subgroups, rule detector, hierarchical + reject; `--only` runs a subset) → `reports/metrics/robustness.json`,
    read by notebook 03 §13, the `/robustness` page and the report. It is an audit only: never changes model selection.
    `python scripts/capture_screenshots.py` → `reports/figures/app/` (report figures).
 4. `python scripts/update_readme_results.py`, `python scripts/build_report.py`, `python app.py`, `python -m pytest`.
+   Checks: `python scripts/verify_artifacts.py` (registry ↔ files ↔ CSVs ↔ deployed, train/test hashes), `python scripts/eval_chatbot.py`
+   (held-out questions `tests/chatbot_questions.json`: never tune the matcher on them), `python scripts/download_data.py --check` (raw SHA-256 in `data/raw_sha256.json`).
+   Dev tools: `requirements-dev.txt`, `pyproject.toml` (ruff; mypy only on the annotated new modules), `.pre-commit-config.yaml`; CI = lint + tests on 3.12/3.13 with a coverage gate.
    Tests: without real models (or with `NIDS_TOY_MODELS=1`) `tests/conftest.py` builds toy models (`tests/toy_models.py`)
    in a temp dir via `NIDS_MODELS_DIR`; tests must never write into `reports/` (redirect `C.METRICS_DIR` to `tmp_path`).
 
 ## Artifact contract
+- `schema_hash` (`src/integrity.py`) is stored in the registry and both `metadata.json`; `load_model`/`load_deployed` refuse a mismatch, `/api/health` reports it. Retraining writes it.
 - Model files are full sklearn `Pipeline(prep -> clf)`; multiclass labels are integer indices into `registry["class_names"]` (= `ATTACK_CATEGORIES` order).
 - `registry["best"][profile][task]` is chosen on the **CV score**, never on test. `src.models.predict_flows` uses the deployed pipelines by default.
 - Preprocessing is fitted on train only (inside the pipeline, so re-fitted per CV fold). Never fit on test, never re-split.
@@ -46,6 +50,8 @@
 - Report: `docs/Rapport_MiniProject.pdf` is generated from artifacts by `scripts/build_report.py` (Edge/Chrome headless).
 
 ## Assistant, tour, deployment
+- Security (`src/security.py`): per-IP rate limit on POST routes (`NIDS_RATE_LIMIT=0` disables; tests set it), CSP and headers, optional `NIDS_API_TOKEN` (Bearer or Basic) protecting everything but `/api/health`. CSP has no `unsafe-eval`: check Plotly pages after changes. Every `/api/*` route must be documented in `src/openapi.py` `DOCS` (test enforces it; `/api/docs`, `/api/openapi.json`, about table derive from it).
+- Known data bias: exact duplicates are removed before the split, so the 1,648 test vectors also present in train always carry another label there; the stacking's test lead over other multiclass models comes from this (robustness §9). Report scores on never-seen vectors when comparing models.
 - `src/chatbot.py` (+ `/api/chat`, `static/js/chat.js`): help tool only, never a detection verdict (course rule: LLMs only as
   application assistants). Offline intent matcher by default; LLM mode if `GROQ_API_KEY` (Groq, preferred) or `ANTHROPIC_API_KEY`
   is set in the environment or in `.env` (versioned by team decision: public free Groq key; if revoked, replace it there or set

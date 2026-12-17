@@ -92,7 +92,8 @@ python -m src.prepare_data
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/0*.ipynb
 #    équivalent sans Jupyter :  python scripts/train.py   (~1 h ; NIDS_JOBS=4 si ≥ 16 Go de RAM)
 #    puis : python -m src.run_unsupervised  et  python -m src.run_analysis
-#    audits de robustesse (CV par groupe, seuil, latence, classes rares) : python -m src.run_robustness
+#    audits de robustesse (CV par groupe, seuil, latence, classes rares, calibration, bruit, dérive, seuil out-of-fold,
+#    vecteurs répétés, sous-groupes, détecteur à règles, hiérarchique + rejet) : python -m src.run_robustness
 
 # 6. Prédiction en ligne de commande sur une capture
 python scripts/predict_pcap.py data/pcaps/demo_unsw_testbed.pcap -o predictions.csv
@@ -149,6 +150,8 @@ Les **captures PCAP de démonstration** (avec vérité terrain par flux) sont ve
 ### Tests
 ```bash
 python -m pytest            # extracteur PCAP, prétraitement, algorithmes implémentés, prédiction, application, audits
+python scripts/verify_artifacts.py   # registre, fichiers, métriques et découpage cohérents (avant un déploiement)
+python scripts/eval_chatbot.py      # exactitude de l'assistant hors-ligne sur 50 questions de test
 ```
 Sans les vrais modèles (dépôt fraîchement cloné, intégration continue), `tests/conftest.py` construit en quelques
 secondes des **modèles jouets** au même format (`tests/toy_models.py`) : les tests s'exécutent au lieu d'être ignorés
@@ -387,7 +390,7 @@ Network-Intrusion-Detection-System/
 | **Dashboard EDA** | ① statistiques descriptives ② valeurs manquantes (brut vs nettoyé) ③ histogrammes + KDE ④ fréquences catégorielles ⑤ heatmap de corrélation (Spearman/Pearson) ⑥ **filtres temps réel** (catégories, classe, protocole, service, état, plage numérique) + boîtes à moustaches, nuage de points |
 | **Tests statistiques** | normalité, égalité des variances (Brown-Forsythe, page Robustesse), Mann-Whitney, Kruskal-Wallis + post-hoc de Dunn, χ², Spearman, outliers — avec justification |
 | **Modèles & résultats** | tableau multicritère, ROC, PR, matrices de confusion, résultats de CV, **courbes de validation** (score CV par valeur d'hyperparamètre), seuil, courbes d'apprentissage, Friedman/Nemenyi/McNemar ; binaire / multi-classe ; profil complet / portable |
-| **Robustesse & audits** | CV standard vs CV **par groupe** (anti-fuite des vecteurs répétés), balayage du seuil (précision, rappel, F1, fausses alertes), pondération des classes rares, latence de chaque modèle, test de Brown-Forsythe |
+| **Robustesse & audits** | CV standard vs CV **par groupe** (anti-fuite des vecteurs répétés), balayage du seuil (précision, rappel, F1, fausses alertes), pondération des classes rares, latence de chaque modèle, test de Brown-Forsythe, calibration des probabilités, résistance au bruit, dérive train/test (PSI) |
 | **Explicabilité** | 5 méthodes d'importance, concordance, SHAP par catégorie, ablation, règles lisibles d'un arbre de profondeur 3 |
 | **Prédiction temps réel** | formulaire des 39 features avec exemples réels, mise à jour instantanée : probabilité, catégorie, explication SHAP et textuelle, cluster, score d'anomalie ; saisie contrôlée (valeurs négatives / non numériques refusées, incohérences signalées) |
 | **Prédiction par lot** | modèle de CSV téléchargeable, import d'un CSV de flux (≤ 200 000 lignes), répartition prédite, observé vs prédit, rappel / F1 / matrice de confusion si la vérité est fournie, export CSV |
@@ -407,7 +410,7 @@ et les résultats (`src/chatbot.py`, route `POST /api/chat`). Conformément au c
 d'assistance** : il ne donne jamais de verdict sur un flux, la détection reste faite par les modèles ML.
 - *Mode hors-ligne (par défaut)* : recherche de la question la plus proche (TF-IDF sur racines de mots) dans une base
   de questions ; les réponses sont remplies avec les **vrais chiffres** des artefacts (registry, métriques).
-- *Mode IA (optionnel)* : si `GROQ_API_KEY` est défini (dans l'environnement ou un fichier `.env` à la racine, ignoré par git), la question est envoyée à Groq (`openai/gpt-oss-120b`, modifiable via `NIDS_GROQ_MODEL`) ; sinon, si `ANTHROPIC_API_KEY` est défini, la question est envoyée à Claude avec un contexte construit
+- *Mode IA (optionnel)* : si `GROQ_API_KEY` est défini (dans l'environnement ou un fichier `.env` à la racine), la question est envoyée à Groq (`openai/gpt-oss-120b`, modifiable via `NIDS_GROQ_MODEL`) ; sinon, si `ANTHROPIC_API_KEY` est défini, la question est envoyée à Claude avec un contexte construit
   à partir des mêmes artefacts (modèle réglable par `NIDS_CHAT_MODEL`) ; en cas d'erreur, retour automatique au mode hors-ligne.
 
 ---

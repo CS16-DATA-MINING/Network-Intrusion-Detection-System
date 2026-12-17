@@ -80,7 +80,7 @@ Les pages de prédiction ont besoin de `models/binaire/`, `models/multiclasse/` 
   python scripts/train.py          # même code que le notebook 03 ; reprend là où il s'est arrêté
   python -m src.run_unsupervised   # clustering, anomalies, règles d'association
   python -m src.run_analysis       # statistiques, importances, ablation, fidélité PCAP
-  python -m src.run_robustness     # audits : seuil, latence, CV par groupe, classes rares
+  python -m src.run_robustness     # audits : seuil, latence, CV par groupe, classes rares, calibration, bruit, dérive
   ```
   Avec ≥ 16 Go de RAM : `NIDS_JOBS=4 python scripts/train.py` (plus rapide).
 
@@ -107,7 +107,7 @@ Ouvrez chaque page depuis le menu de gauche :
 | **Dashboard EDA** | Filtres (catégories, variable) et graphiques : histogrammes, boîtes, fréquences, corrélations |
 | **Tests statistiques** | Normalité, Mann-Whitney, Kruskal-Wallis, Dunn, χ², Spearman |
 | **Modèles & résultats** | Tableau comparatif des modèles, courbes ROC/PR, matrices de confusion, courbes de validation |
-| **Robustesse & audits** | CV standard vs CV par groupe, balayage du seuil, classes rares, latence, Brown-Forsythe |
+| **Robustesse & audits** | CV standard vs CV par groupe, balayage du seuil, classes rares, latence, Brown-Forsythe, calibration, bruit, dérive (PSI) |
 | **Explicabilité** | Importances (5 méthodes), SHAP par catégorie, ablation, règles d'un arbre peu profond |
 | **Prédiction temps réel** | Formulaire pré-rempli par des exemples ; le résultat donne normal/attaque, la catégorie et l'explication |
 | **Prédiction par lot** | Dépôt d'un CSV (modèle et exemple téléchargeables), tableau des prédictions, export CSV |
