@@ -1,0 +1,56 @@
+{
+  "n": 50,
+  "accuracy": 0.84,
+  "n_not_understood": 1,
+  "n_wrong_topic": 7,
+  "errors": [
+    {
+      "q": "lequel de vos algorithmes marche le mieux ?",
+      "intent": "best_model",
+      "got": "models_list",
+      "ok": false
+    },
+    {
+      "q": "comment sont encodées les variables catégorielles ?",
+      "intent": "cleaning",
+      "got": "importance",
+      "ok": false
+    },
+    {
+      "q": "quel test de normalité avez-vous utilisé ?",
+      "intent": "stats",
+      "got": "cleaning",
+      "ok": false
+    },
+    {
+      "q": "quel profil choisir pour mon propre réseau ?",
+      "intent": "portable",
+      "got": "pcap",
+      "ok": false
+    },
+    {
+      "q": "expliquez DBSCAN",
+      "intent": "unsup",
+      "got": "importance",
+      "ok": false
+    },
+    {
+      "q": "combien de fausses alertes ?",
+      "intent": "metrics",
+      "got": "models_list",
+      "ok": false
+    },
+    {
+      "q": "tu peux m'aider à quoi ?",
+      "intent": "help",
+      "got": "unknown",
+      "ok": false
+    },
+    {
+      "q": "donne-moi une recette de couscous",
+      "intent": "unknown",
+      "got": "dataset",
+      "ok": false
+    }
+  ]
+}

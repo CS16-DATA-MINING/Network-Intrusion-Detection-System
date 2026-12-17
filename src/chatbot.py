@@ -13,7 +13,7 @@ Deux modes :
       1. Groq (par défaut) si ``GROQ_API_KEY`` est défini — API compatible OpenAI,
          appelée en HTTP pur (aucun paquet supplémentaire) ;
       2. sinon Claude si ``ANTHROPIC_API_KEY`` est défini et le paquet ``anthropic`` installé.
-    La clé peut être mise dans un fichier ``.env`` à la racine (ignoré par git).
+    La clé peut être mise dans un fichier ``.env`` à la racine.
     En cas d'erreur, on retombe automatiquement sur le mode hors-ligne.
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ import re
 import urllib.error
 import urllib.request
 from functools import lru_cache
-from typing import Callable
+from collections.abc import Callable
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -85,6 +85,8 @@ PAGE_HELP = {
     "rules": "les règles d'association (Apriori) reliant des valeurs de features aux classes.",
     "extractor": "le détail de l'extracteur PCAP → 47 features (Argus + Bro-IDS) et sa fidélité mesurée.",
     "about": "la documentation : méthode, équipe (codes étudiants), FAQ et limites.",
+    "robustness": "les audits de robustesse : fuite entre sessions, seuil, latence, calibration, bruit, dérive, "
+                  "vecteurs répétés, sous-groupes, détecteur à base de règles.",
     "quality": "la qualité des données : doublons supprimés, étiquettes contradictoires, contrôle de fuite train/test "
                "et valeurs extrêmes (au-delà du P99).",
     "batch": "la prédiction par lot : on dépose un CSV de flux (modèle de CSV téléchargeable), chaque ligne est classée "
@@ -269,9 +271,12 @@ def a_history(_q):
 
 
 def a_leakage(_q):
+    nd = S.robustness().get("near_duplicates", {}) if hasattr(S, "robustness") else {}
+    bias = (f" Biais restant : {_n(nd['n_seen'])} vecteurs du test existent aussi dans le train avec une **autre** étiquette "
+            "(page **Robustesse & audits**, section 9).") if nd.get("n_seen") else ""
     return ("Fuite de données évitée : doublons (features + cible) supprimés **avant** le split, prétraitement ajusté sur le "
             "train uniquement (et ré-ajusté dans chaque pli de CV car il est dans le pipeline), identifiants (IP, ports, "
-            "horodatages) exclus des features, choix du modèle sur la CV et non sur le test.")
+            "horodatages) exclus des features, choix du modèle sur la CV et non sur le test.") + bias
 
 
 def a_team(_q):
@@ -389,8 +394,16 @@ def offline_answer(question: str, page: str | None = None) -> dict:
     sims = cosine_similarity(vec.transform([q]), mat)[0]
     best = int(sims.argmax())
     if sims[best] < MIN_SCORE:
-        return {"answer": "Je n'ai pas bien compris. " + a_help(q), "mode": "offline", "intent": "unknown",
-                "score": float(sims[best])}
+        near, seen = [], set()
+        for i in sims.argsort()[::-1]:
+            if sims[i] <= 0 or len(near) == 3:
+                break
+            if owners[i] not in seen:             # une proposition par sujet
+                seen.add(owners[i])
+                near.append(INTENTS[owners[i]][0][0])
+        lead = "Vouliez-vous dire : " + " ; ".join(f"« {x} »" for x in near) + " ?\n\n" if near else ""
+        return {"answer": "Je n'ai pas bien compris. " + lead + a_help(q), "mode": "offline", "intent": "unknown",
+                "score": float(sims[best]), "did_you_mean": near}
     fn = INTENTS[owners[best]][1]
     return {"answer": fn(q), "mode": "offline", "intent": fn.__name__[2:], "score": float(sims[best])}
 
@@ -497,12 +510,26 @@ def llm_answer(question: str, history: list[dict] | None = None, page: str | Non
     return anthropic_answer(question, history, page)
 
 
+# « ce flux est une attaque », « votre trafic semble normal »… : verdict que l'assistant n'a pas le droit de rendre
+_VERDICT = re.compile(r"\b(?:ce|votre|le) (?:flux|trafic|paquet) (?:est|semble|paraît|serait)(?: \w+)? "
+                      r"(?:une? |du |de l')?(?:attaque|intrusion|malveillant|normal|légitime|bénin)", re.I)
+NO_VERDICT = ("Je ne peux pas dire si un flux est une attaque : seuls les modèles de l'application le font. Utilisez la page "
+              "**Prédiction temps réel** (un flux) ou **Analyse PCAP** (une capture).")
+
+
+def gives_verdict(text: str) -> bool:
+    return bool(_VERDICT.search(text))
+
+
 def answer(question: str, history: list[dict] | None = None, page: str | None = None,
            mode: str = "auto") -> dict:
     """Point d'entrée : LLM si disponible (et demandé), sinon hors-ligne."""
     if mode != "offline" and llm_available():
         try:
-            return llm_answer(question, history, page)
+            out = llm_answer(question, history, page)
+            if gives_verdict(out["answer"]):
+                out.update(answer=NO_VERDICT, intent="verdict_blocked")
+            return out
         except Exception as e:  # noqa: BLE001 — repli silencieux sur le mode hors-ligne
             out = offline_answer(question, page)
             out["llm_error"] = type(e).__name__

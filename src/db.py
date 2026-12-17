@@ -14,7 +14,7 @@ import os
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from src import config as C
@@ -53,13 +53,21 @@ CREATE TABLE IF NOT EXISTS analyses (
     recall       REAL,                         -- si vérité terrain disponible
     f1           REAL
 );
+CREATE TABLE IF NOT EXISTS chat_feedback (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  TEXT    NOT NULL,
+    question    TEXT    NOT NULL,
+    answer      TEXT,
+    mode        TEXT,                          -- 'offline' | 'llm'
+    helpful     INTEGER NOT NULL               -- 1 utile / 0 pas utile
+);
 CREATE INDEX IF NOT EXISTS idx_pred_date ON predictions(created_at);
 CREATE INDEX IF NOT EXISTS idx_ana_date ON analyses(created_at);
 """
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return datetime.now(UTC).astimezone().isoformat(timespec="seconds")
 
 
 @contextmanager
@@ -104,6 +112,13 @@ def log_analysis(summary: dict, kind: str, model: str | None) -> int:
         return int(cur.lastrowid)
 
 
+def log_feedback(question: str, answer: str, helpful: bool, mode: str = "") -> int:
+    with connect() as con:
+        cur = con.execute("INSERT INTO chat_feedback (created_at, question, answer, mode, helpful) VALUES (?,?,?,?,?)",
+                          (_now(), question[:1000], answer[:4000], mode[:20], int(bool(helpful))))
+        return int(cur.lastrowid)
+
+
 def _rows(cur) -> list[dict]:
     return [dict(r) for r in cur.fetchall()]
 
@@ -131,11 +146,12 @@ def stats() -> dict:
                              "AVG(proba) mean_proba FROM predictions").fetchone())
         a = dict(con.execute("SELECT COUNT(*) n, COALESCE(SUM(n_flows),0) flows, "
                              "COALESCE(SUM(n_attacks),0) attacks FROM analyses").fetchone())
+        fb = dict(con.execute("SELECT COUNT(*) n, COALESCE(SUM(helpful),0) helpful FROM chat_feedback").fetchone())
         cats = _rows(con.execute("SELECT category, COUNT(*) n FROM predictions WHERE prediction = 1 "
                                  "GROUP BY category ORDER BY n DESC"))
         days = _rows(con.execute("SELECT substr(created_at, 1, 10) day, COUNT(*) n, "
                                  "COALESCE(SUM(n_attacks),0) attacks FROM analyses GROUP BY day ORDER BY day"))
-    return {"predictions": p, "analyses": a, "attack_categories": cats, "analyses_by_day": days,
+    return {"predictions": p, "analyses": a, "attack_categories": cats, "analyses_by_day": days, "chat_feedback": fb,
             "path": str(DB_PATH)}
 
 

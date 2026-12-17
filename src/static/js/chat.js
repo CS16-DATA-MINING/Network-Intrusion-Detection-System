@@ -20,9 +20,9 @@
     <section id="chat-panel" class="chat-panel hidden" role="dialog" aria-label="Assistant NIDS">
       <header><div><b>Assistant NIDS</b><span id="chat-mode" class="badge muted">hors-ligne</span></div>
         <button class="chat-x" id="chat-close" aria-label="Fermer">×</button></header>
-      <div class="chat-log" id="chat-log"></div>
+      <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
       <div class="chat-sugg" id="chat-sugg"></div>
-      <form id="chat-form"><input type="text" id="chat-in" autocomplete="off" maxlength="1000" placeholder="Posez une question (ex. c'est quoi sttl ?)">
+      <form id="chat-form"><input type="text" id="chat-in" autocomplete="off" maxlength="1000" aria-label="Votre question" placeholder="Posez une question (ex. c'est quoi sttl ?)">
         <button class="btn primary small" type="submit">Envoyer</button></form>
       <div class="chat-foot">Outil d'aide : la détection est faite par les modèles ML, pas par l'assistant.</div>
     </section>`;
@@ -47,6 +47,18 @@
     $('chat-sugg').innerHTML = (list || []).map((s) => `<button class="chip" type="button">${NIDS.esc(s)}</button>`).join('');
     $('chat-sugg').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => ask(b.textContent)));
   }
+  // avis sur une réponse, enregistré dans la base locale de l'application
+  function rate(div, q, r) {
+    const box = document.createElement('div');
+    box.className = 'msg-rate';
+    box.innerHTML = '<button type="button" aria-label="Réponse utile">👍</button><button type="button" aria-label="Réponse pas utile">👎</button>';
+    box.querySelectorAll('button').forEach((b, i) => b.addEventListener('click', async () => {
+      try { await NIDS.post('/api/chat/feedback', { question: q, answer: r.answer, mode: r.mode, helpful: i === 0 }); box.textContent = 'Merci pour votre avis.'; }
+      catch (e) { box.textContent = '⚠ ' + e.message; }
+    }));
+    div.appendChild(box);
+    log.scrollTop = log.scrollHeight;
+  }
   async function ask(q) {
     q = (q || '').trim();
     if (!q) return;
@@ -56,8 +68,8 @@
     try {
       const r = await NIDS.post('/api/chat', { message: q, history: history.slice(0, -1), page: PAGE });
       wait.remove();
-      add('bot', r.answer);
-      suggest(r.suggestions);
+      rate(add('bot', r.answer), q, r);
+      suggest(r.did_you_mean && r.did_you_mean.length ? r.did_you_mean : r.suggestions);
     } catch (e) {
       wait.remove();
       add('bot', '⚠ ' + (e.message || e), false);
