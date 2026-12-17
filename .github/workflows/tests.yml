@@ -1,5 +1,5 @@
-# Intégration continue : à chaque push / pull request, installe les dépendances et lance pytest.
-# Les tests qui ont besoin des données ou des modèles (non versionnés) sont automatiquement ignorés.
+# Intégration continue : lint + types, puis tests avec couverture sur les deux versions de Python supportées.
+# numpy 2.5, scipy 1.18 et xgboost 3.4 (épinglés) exigent Python >= 3.12 : 3.10 et 3.11 ne sont pas testables.
 name: Tests
 
 on:
@@ -12,20 +12,40 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
-      - name: Dépendances
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Tests
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Ruff
+        run: python -m ruff check .
+      - name: Mypy (modules annotés)
+        run: python -m mypy
+      - name: Cohérence des artefacts
+        run: python scripts/verify_artifacts.py
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Tests et couverture
         env:
           MPLBACKEND: Agg
-        run: python -m pytest -q
+        run: |
+          python -m coverage run -m pytest -q
+          python -m coverage report --fail-under=70   # mesuré : 73 % (décembre 2026)

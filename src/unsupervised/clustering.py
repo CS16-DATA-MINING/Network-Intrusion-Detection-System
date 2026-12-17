@@ -111,7 +111,7 @@ def pam(X=None, k=4, D=None, max_iter=100, metric="euclidean"):
         d2 = dm[np.arange(n), order[:, 1]] if k > 1 else np.full(n, np.inf)
         best_delta, best_swap = 0.0, None
         non_med = np.setdiff1d(np.arange(n), medoids)
-        for i, m in enumerate(medoids):
+        for i in range(len(medoids)):
             in_cluster = order[:, 0] == i
             # coût si m est remplacé par chaque candidat h (vectorisé sur h)
             Dh = D[:, non_med]

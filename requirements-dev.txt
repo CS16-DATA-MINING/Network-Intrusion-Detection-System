@@ -1,0 +1,5 @@
+# Outils de développement : pip install -r requirements.txt -r requirements-dev.txt
+ruff==0.17.8
+mypy==2.5.0
+coverage==7.18.0
+pre-commit

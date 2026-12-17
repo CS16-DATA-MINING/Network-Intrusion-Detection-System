@@ -1,8 +1,8 @@
 """Étape non supervisée : clustering, détection d'anomalies et règles d'association.
 
 Usage : ``python -m src.run_unsupervised``
-Sorties : results/tables/clustering_*.csv, anomaly_*.csv, association_rules*.csv,
-          results/unsupervised.json (données pour l'application),
+Sorties : reports/metrics/clustering_*.csv, anomaly_*.csv, association_rules*.csv,
+          reports/metrics/unsupervised.json (données pour l'application),
           models/unsupervised.joblib (préprocesseur + PCA + K-Means + détecteurs).
 """
 from __future__ import annotations

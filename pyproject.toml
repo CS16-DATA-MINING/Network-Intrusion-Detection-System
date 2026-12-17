@@ -1,0 +1,24 @@
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+extend-exclude = ["notebooks", "data", "DM_PROJECT", "Firewall-Traffic-Analyzer"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "E701", "E702", "B905"]   # lignes longues : style du projet
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]
+"tests/*" = ["E402"]
+
+[tool.mypy]
+# modules récents seulement : l'ancien code n'est pas annoté
+files = ["src/integrity.py", "src/security.py", "src/openapi.py", "src/triage.py", "src/counterfactual.py", "src/robustness_extra.py", "src/model_store.py"]
+python_version = "3.12"
+ignore_missing_imports = true
+follow_imports = "silent"
+
+[tool.coverage.run]
+source = ["src"]
+concurrency = ["thread"]
+omit = ["src/run_*.py", "src/train.py", "src/prepare_data.py"]

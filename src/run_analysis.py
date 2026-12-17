@@ -3,7 +3,7 @@ importance des features (5 méthodes), courbe d'apprentissage, ablation par grou
 de features, fidélité de l'extracteur PCAP et évaluation bout-en-bout sur PCAP.
 
 Usage : ``python -m src.run_analysis`` (après ``src.train``)
-Sortie principale : results/analysis.json + tables CSV.
+Sortie principale : reports/metrics/analysis.json + tables CSV.
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from sklearn.model_selection import StratifiedKFold, learning_curve
 from src import config as C
 from src.evaluation import explain as EX
 from src.evaluation import statistical_tests as ST
-from src.models import load_registry
 from src.preprocessing import clean_dataframe, feature_frame, read_raw_file
 
 warnings.filterwarnings("ignore")
@@ -71,7 +70,7 @@ def eda_statistics(train: pd.DataFrame) -> dict:
 
 
 def model_statistics(test: pd.DataFrame) -> dict:
-    reg = json.loads(C.REGISTRY_FILE.read_text(encoding="utf-8"))
+    json.loads(C.REGISTRY_FILE.read_text(encoding="utf-8"))
     res = {}
     for task in ("binary", "multiclass"):
         fs = pd.read_csv(C.METRICS_DIR / f"fold_scores_{task}_full.csv")
@@ -79,7 +78,7 @@ def model_statistics(test: pd.DataFrame) -> dict:
         fr = ST.friedman_nemenyi(fs)
         wil = ST.wilcoxon_vs_best(fs)
         wil.to_csv(C.METRICS_DIR / f"stat_wilcoxon_{task}.csv", index=False)
-        table = pd.read_csv(C.METRICS_DIR / f"model_comparison_{task}_full.csv")
+        pd.read_csv(C.METRICS_DIR / f"model_comparison_{task}_full.csv")
         # les deux meilleurs selon le critère de sélection (moyenne sur les plis communs)
         top2 = fs.mean().sort_values(ascending=False).index.tolist()[:2]
         from src.train import targets
@@ -98,7 +97,7 @@ def model_statistics(test: pd.DataFrame) -> dict:
 def feature_importance(train: pd.DataFrame, test: pd.DataFrame) -> pd.DataFrame:
     reg = json.loads(C.REGISTRY_FILE.read_text(encoding="utf-8"))
     Xtr, ytr = feature_frame(train), train["label"].to_numpy()
-    Xte, yte = feature_frame(test), test["label"].to_numpy()
+    _Xte, _yte = feature_frame(test), test["label"].to_numpy()
     rf = _load("binary", "random_forest")
     xg = _load("binary", "xgboost")
     names = EX.transformed_names(rf)

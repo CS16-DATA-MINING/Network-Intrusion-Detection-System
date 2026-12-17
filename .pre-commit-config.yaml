@@ -1,0 +1,20 @@
+# pip install -r requirements-dev.txt && pre-commit install   (vérifie chaque commit)
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: python -m ruff check --fix
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (modules annotés)
+        entry: python -m mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: no-division-files
+        name: fichiers de répartition (noms réels) jamais commités
+        entry: fichiers devision*.md interdits dans le dépôt
+        language: fail
+        files: ^devision.*\.md$

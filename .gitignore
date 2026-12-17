@@ -57,3 +57,6 @@ data/app/
 # --- Documents de référence externes (non livrables) ---
 DM_PROJECT/
 Firewall-Traffic-Analyzer/
+
+# --- Répartition des tâches (contient des prénoms : jamais dans le dépôt) ---
+devision*.md

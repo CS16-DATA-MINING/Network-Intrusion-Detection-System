@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import json
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
@@ -74,7 +74,7 @@ def load_raw_sample(n_normal: int = C.SAMPLE_NORMAL,
     att = pd.concat(attacks, ignore_index=True)
     nor = pd.concat(normals, ignore_index=True)
     parts = [nor.sample(n=min(n_normal, len(nor)), random_state=random_state)]
-    for cat, grp in att.groupby("_cat"):
+    for _, grp in att.groupby("_cat"):
         parts.append(grp.sample(n=min(cap_per_attack, len(grp)),
                                 random_state=random_state))
     sample = pd.concat(parts, ignore_index=True).sample(
