@@ -117,13 +117,59 @@ def test_rare_class_weighting_quick(metrics_tmp):
         assert df[f"recall_{c}"].between(0, 1).all()
 
 
+# ------------------------------------------------------------------ calibration, bruit, dérive
+def test_calibration_table_known_values():
+    from src.run_robustness import calibration_table
+    df, ece = calibration_table(np.array([0, 0, 1, 1]), np.array([0.0, 0.0, 1.0, 1.0]))
+    assert ece == 0 and df["n"].tolist() == [2, 2]
+    _, bad = calibration_table(np.array([0, 1] * 50), np.full(100, 0.9))       # annonce 90 %, observe 50 %
+    assert bad == pytest.approx(0.4)
+
+
+def test_psi_detects_shift_and_ignores_identical():
+    from src.run_robustness import psi
+    rng = np.random.default_rng(0)
+    a = pd.Series(rng.normal(0, 1, 5000))
+    assert psi(a, a) == 0 and psi(a, pd.Series(rng.normal(0, 1, 5000))) < 0.05
+    assert psi(a, a + 2) > 0.25
+    assert psi(pd.Series(["tcp", "udp"] * 50), pd.Series(["tcp"] * 95 + ["icmp"] * 5)) > 0.25
+    assert psi(pd.Series([0] * 95 + [1] * 5), pd.Series([0] * 50 + [1] * 50)) > 0.25      # variable presque constante
+
+
+@pytest.mark.skipif(not C.TRAIN_FILE.exists(), reason="données absentes")
+def test_noise_keeps_flags_categories_and_zeros():
+    from src.run_robustness import BINARY_FLAGS, add_noise
+    df = pd.read_csv(C.TRAIN_FILE, nrows=200)
+    out = add_noise(df, 0.1, np.random.default_rng(0))
+    same = BINARY_FLAGS + C.CATEGORICAL_FEATURES
+    pd.testing.assert_frame_equal(out[same], df[same])
+    assert (out[C.NUMERIC_FEATURES] >= 0).all().all()
+    assert (out["sttl"] % 1 == 0).all()                                  # entiers arrondis
+    cont = add_noise(df, 0.1, np.random.default_rng(0), continuous_only=True)
+    assert (cont["sttl"] == df["sttl"]).all() and (cont["dur"] != df["dur"]).any()
+    assert (out["sbytes"] != df["sbytes"]).any() and (out["dbytes"][df["dbytes"] == 0] == 0).all()
+
+
+@needs_models
+def test_calibration_noise_drift_on_models(metrics_tmp):
+    from src import run_robustness as RR
+    test = pd.read_csv(C.TEST_FILE, low_memory=False).sample(800, random_state=0)
+    cal = RR.calibration(test)
+    assert 0 <= cal["brier"] <= 1 and 0 <= cal["ece"] <= 1 and sum(x["n"] for x in cal["rows"]) == 800
+    nz = pd.DataFrame(RR.noise(test, repeats=1)["rows"])
+    assert set(nz["noise"]) == {0.0, *RR.NOISE_LEVELS} and (nz.loc[nz["noise"] == 0, "drop"] == 0).all()
+    dr = RR.drift(pd.read_csv(C.TRAIN_FILE, low_memory=False), test)
+    assert len(dr["rows"]) == len(C.FEATURES)
+    assert all((metrics_tmp / f).exists() for f in ("calibration_binary.csv", "noise_robustness.csv", "drift_psi.csv"))
+
+
 # ------------------------------------------------------------------ application
 @needs_models
 def test_robustness_page_and_api():
     from src.app import create_app
     c = create_app().test_client()
     page = c.get("/robustness")
-    assert page.status_code == 200 and "Robustesse".encode() in page.data
+    assert page.status_code == 200 and b"Robustesse" in page.data
     assert b'href="/robustness"' in c.get("/").data
     r = c.get("/api/robustness")
     assert r.status_code == 200 and isinstance(r.get_json(), dict)

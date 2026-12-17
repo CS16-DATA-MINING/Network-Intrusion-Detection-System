@@ -1,6 +1,6 @@
 """Audits de robustesse du protocole d'évaluation (complète ``src.run_analysis``).
 
-Cinq analyses, toutes sur les fichiers déjà produits (train/test, modèles entraînés) :
+Quatorze analyses, toutes sur les fichiers déjà produits (train/test, modèles entraînés) :
 
 1. Brown-Forsythe : égalité des variances entre catégories (2e hypothèse de l'ANOVA).
 2. Balayage du seuil de décision du modèle binaire déployé (précision / rappel / F1 / FPR).
@@ -11,6 +11,11 @@ Cinq analyses, toutes sur les fichiers déjà produits (train/test, modèles ent
    C'est un AUDIT : les modèles déployés et leur sélection (CV standard) ne changent pas.
 5. Classes rares : effet de la pondération des classes (class_weight / sample_weight)
    sur le rappel de Worms, Shellcode, Backdoor et Analysis.
+6. Calibration : les probabilités du modèle binaire déployé sont-elles fiables ? (courbe, Brier, ECE).
+7. Bruit : perte de F1 quand les features numériques du test sont perturbées de 1, 5 et 10 %.
+8. Dérive train/test : indice PSI de chaque feature.
+9 à 14 : voir ``src/robustness_extra.py`` (seuil en validation croisée, calibration de tous les modèles,
+   quasi-doublons, sous-groupes, détecteur à règles, classifieur hiérarchique et rejet).
 
 Usage : ``python -m src.run_robustness``          (reprend les sections déjà calculées)
         ``python -m src.run_robustness --fresh``  (recalcule tout)
@@ -30,7 +35,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
-from sklearn.metrics import f1_score, precision_score, recall_score
+from sklearn.metrics import brier_score_loss, f1_score, precision_score, recall_score
 from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, cross_val_score
 from sklearn.utils.class_weight import compute_sample_weight
 
@@ -45,6 +50,9 @@ N_JOBS = int(os.environ.get("NIDS_JOBS", "2"))
 OUT_FILE = C.METRICS_DIR / "robustness.json"
 RARE_CLASSES = ["Worms", "Shellcode", "Backdoor", "Analysis"]
 AUDIT_MODELS = ["decision_tree", "random_forest", "xgboost"]
+NOISE_LEVELS = [0.01, 0.05, 0.10]
+BINARY_FLAGS = ["is_sm_ips_ports", "is_ftp_login"]      # indicateurs 0/1 : un bruit relatif n'a pas de sens
+PSI_EPS = 1e-4                                          # évite log(0) pour une classe vide
 
 
 def _registry() -> dict:
@@ -241,10 +249,133 @@ def rare_classes(train: pd.DataFrame, test: pd.DataFrame, quick: bool = False) -
     return {"rows": rows, "rare_classes": RARE_CLASSES, "test_support": support, "quick": quick}
 
 
-SECTIONS = ["brown_forsythe", "threshold_scan", "latency", "leakage", "rare_classes"]
+# --------------------------------------------------------------------------- 6
+def calibration_table(y: np.ndarray, proba: np.ndarray, n_bins: int = 10) -> tuple[pd.DataFrame, float]:
+    """Courbe de fiabilité (intervalles égaux) et ECE = écart moyen |observé - prédit| pondéré par l'effectif."""
+    y, proba = np.asarray(y), np.asarray(proba)
+    idx = np.minimum((proba * n_bins).astype(int), n_bins - 1)
+    rows = []
+    for b in range(n_bins):
+        m = idx == b
+        if m.any():
+            rows.append({"bin_low": b / n_bins, "bin_high": (b + 1) / n_bins, "n": int(m.sum()),
+                         "mean_predicted": float(proba[m].mean()), "observed_rate": float(y[m].mean())})
+    df = pd.DataFrame(rows)
+    ece = float(((df["observed_rate"] - df["mean_predicted"]).abs() * df["n"]).sum() / len(y))
+    return df, ece
+
+
+def calibration(test: pd.DataFrame) -> dict:
+    """Sortie : calibration_binary.csv. Référence du Brier : prédire toujours la proportion d'attaques."""
+    pipe = joblib.load(C.BINARY_MODEL_DIR / "pipeline.joblib")
+    y = test[C.TARGET_BINARY].to_numpy()
+    proba = pipe.predict_proba(feature_frame(test))[:, 1]
+    df, ece = calibration_table(y, proba)
+    df.to_csv(C.METRICS_DIR / "calibration_binary.csv", index=False)
+    brier, prev = float(brier_score_loss(y, proba)), float(y.mean())
+    ref = prev * (1 - prev)
+    high = proba >= 0.95
+    out = {"model": _registry()["best"]["full"]["binary"], "rows": df.to_dict(orient="records"), "n": int(len(y)),
+           "brier": brier, "brier_reference": ref, "brier_skill": 1 - brier / ref if ref else None, "ece": ece,
+           "prevalence": prev, "n_above_95": int(high.sum()),
+           "observed_above_95": float(y[high].mean()) if high.any() else None}
+    print(f"  Brier={brier:.4f} (référence {ref:.4f}) ; ECE={ece:.4f}")
+    return out
+
+
+# --------------------------------------------------------------------------- 7
+def integer_features(df: pd.DataFrame) -> list[str]:
+    """Features numériques à valeurs entières (TTL, tailles, compteurs), indicateurs 0/1 exclus."""
+    return [c for c in C.NUMERIC_FEATURES if c not in BINARY_FLAGS and (df[c].dropna() % 1 == 0).all()]
+
+
+def add_noise(df: pd.DataFrame, level: float, rng: np.random.Generator, continuous_only: bool = False) -> pd.DataFrame:
+    """Bruit gaussien relatif : x * (1 + level * N(0, 1)), borné à 0 (aucune feature n'est négative).
+
+    Les features entières sont arrondies (un TTL de 253,7 n'existe pas) ou laissées intactes (`continuous_only`).
+    Les valeurs nulles restent nulles ; indicateurs 0/1 et variables catégorielles sont inchangés."""
+    out = df.copy()
+    ints = integer_features(df)
+    cols = [c for c in C.NUMERIC_FEATURES if c not in BINARY_FLAGS and not (continuous_only and c in ints)]
+    x = out[cols].to_numpy(dtype=float)
+    out[cols] = np.clip(x * (1 + level * rng.standard_normal(x.shape)), 0, None)
+    if not continuous_only:
+        out[ints] = out[ints].round()
+    return out
+
+
+def noise(test: pd.DataFrame, repeats: int = 3) -> dict:
+    """Sortie : noise_robustness.csv (moyenne et écart-type de `repeats` tirages). Modèles non ré-entraînés.
+
+    ``drop_continuous`` : perte si seules les features continues sont bruitées (localise la fragilité)."""
+    reg = _registry()
+    rows = []
+    for task, folder in (("binary", C.BINARY_MODEL_DIR), ("multiclass", C.MULTI_MODEL_DIR)):
+        best = reg["best"]["full"][task]
+        y = test[C.TARGET_BINARY].to_numpy() if task == "binary" else _y_multi(test)
+        avg = "binary" if task == "binary" else "macro"
+        paths = {best: folder / "pipeline.joblib"}
+        rf = reg["models"]["full"][task].get("random_forest")
+        if rf and (C.ALL_MODELS_DIR / rf["file"]).exists():
+            paths.setdefault("random_forest", C.ALL_MODELS_DIR / rf["file"])      # point de comparaison
+        for key, path in paths.items():
+            pipe = joblib.load(path)
+            base = None
+            for level in [0.0, *NOISE_LEVELS]:
+                def scores_for(continuous_only: bool, pipe=pipe, y=y, level=level, avg=avg) -> list[float]:
+                    return [float(f1_score(y, pipe.predict(feature_frame(
+                        add_noise(test, level, np.random.default_rng(RS + r), continuous_only))),
+                        average=avg, zero_division=0)) for r in range(repeats if level else 1)]
+                scores = scores_for(False)
+                mean = float(np.mean(scores))
+                base = mean if base is None else base
+                rows.append({"task": task, "key": key, "name": reg["models"]["full"][task][key]["name"],
+                             "deployed": key == best, "noise": level, "f1_mean": mean,
+                             "f1_std": float(np.std(scores)), "drop": base - mean,
+                             "drop_continuous": base - float(np.mean(scores_for(True))) if level else 0.0})
+                print(f"  {task:<10} {key:<14} bruit {level:>4.0%} : F1={mean:.4f} (perte {100 * (base - mean):+.2f} pts)")
+            del pipe
+    df = pd.DataFrame(rows)
+    df.to_csv(C.METRICS_DIR / "noise_robustness.csv", index=False)
+    return {"rows": df.to_dict(orient="records"), "levels": NOISE_LEVELS, "repeats": repeats, "n": int(len(test)),
+            "integer_features": integer_features(test)}
+
+
+# --------------------------------------------------------------------------- 8
+def psi(expected: pd.Series, actual: pd.Series, n_bins: int = 10) -> float:
+    """Population Stability Index ; classes = déciles de `expected` (numérique) ou modalités (catégoriel)."""
+    if pd.api.types.is_numeric_dtype(expected):
+        edges = np.unique(np.nanquantile(expected, np.linspace(0, 1, n_bins + 1)[1:-1]))
+        # side="left" : la borne appartient à la classe de gauche, la masse en 0 reste donc isolée
+        a = np.bincount(np.searchsorted(edges, expected.dropna(), side="left"), minlength=len(edges) + 1)
+        b = np.bincount(np.searchsorted(edges, actual.dropna(), side="left"), minlength=len(edges) + 1)
+    else:
+        e, t = expected.astype(str), actual.astype(str)
+        cats = sorted(set(e) | set(t))
+        a = e.value_counts().reindex(cats, fill_value=0).to_numpy()
+        b = t.value_counts().reindex(cats, fill_value=0).to_numpy()
+    p, q = np.maximum(a / a.sum(), PSI_EPS), np.maximum(b / b.sum(), PSI_EPS)
+    return float(((q - p) * np.log(q / p)).sum())
+
+
+def drift(train: pd.DataFrame, test: pd.DataFrame) -> dict:
+    """Sortie : drift_psi.csv. Repères usuels : < 0,1 stable ; 0,1 à 0,25 à surveiller ; > 0,25 dérive."""
+    a, b = feature_frame(train), feature_frame(test)
+    df = pd.DataFrame([{"feature": c, "psi": psi(a[c], b[c])} for c in C.FEATURES])
+    df["level"] = np.select([df["psi"] < 0.1, df["psi"] <= 0.25], ["stable", "à surveiller"], "dérive")
+    df = df.sort_values("psi", ascending=False, ignore_index=True)
+    df.to_csv(C.METRICS_DIR / "drift_psi.csv", index=False)
+    print(f"  PSI max = {df['psi'].iloc[0]:.4f} ({df['feature'].iloc[0]})")
+    return {"rows": df.to_dict(orient="records"), "max_psi": float(df["psi"].iloc[0]),
+            "n_features": int(len(df)), "n_unstable": int((df["psi"] >= 0.1).sum())}
+
+
+SECTIONS = ["brown_forsythe", "threshold_scan", "latency", "leakage", "rare_classes", "calibration", "noise", "drift",
+            "oof_threshold", "calibration_models", "near_duplicates", "subgroups", "rule_detector", "hierarchical"]
 
 
 def main(fresh: bool = False, quick: bool = False, only: list[str] | None = None) -> dict:
+    from src import robustness_extra as RX
     t0 = time.time()
     train = pd.read_csv(C.TRAIN_FILE, low_memory=False)
     test = pd.read_csv(C.TEST_FILE, low_memory=False)
@@ -255,7 +386,16 @@ def main(fresh: bool = False, quick: bool = False, only: list[str] | None = None
              "threshold_scan": lambda: threshold_scan(test),
              "latency": lambda: latency(test),
              "leakage": lambda: leakage_audit(train, test, quick),
-             "rare_classes": lambda: rare_classes(train, test, quick)}
+             "rare_classes": lambda: rare_classes(train, test, quick),
+             "calibration": lambda: calibration(test),
+             "noise": lambda: noise(_per_class_sample(test) if quick else test),
+             "drift": lambda: drift(train, test),
+             "oof_threshold": lambda: RX.oof_threshold(train, test, _registry(), 5000 if quick else None),
+             "calibration_models": lambda: RX.calibration_models(test, _registry()),
+             "near_duplicates": lambda: RX.near_duplicates(train, test, _registry()),
+             "subgroups": lambda: RX.subgroups(test),
+             "rule_detector": lambda: RX.rule_detector(train, test, _registry()),
+             "hierarchical": lambda: RX.hierarchical(train, test, _registry(), 5000 if quick else 15000)}
     for i, name in enumerate(SECTIONS, 1):
         if only and name not in only:
             continue
@@ -273,7 +413,7 @@ def main(fresh: bool = False, quick: bool = False, only: list[str] | None = None
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Audits de robustesse (seuil, latence, fuite, classes rares)")
+    ap = argparse.ArgumentParser(description="Audits de robustesse (seuil, latence, fuite, classes rares, calibration, bruit, dérive)")
     ap.add_argument("--fresh", action="store_true", help="recalcule toutes les sections")
     ap.add_argument("--quick", action="store_true", help="sous-échantillon (vérification rapide)")
     ap.add_argument("--only", nargs="*", choices=SECTIONS, help="sections à (re)calculer")
