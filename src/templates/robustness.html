@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head"><div><h1>Robustesse & audits</h1>
   <p>Contrôles complémentaires du protocole d'évaluation : hypothèses des tests, choix du seuil, coût de prédiction,
-    risque de fuite dans la validation croisée et traitement des classes rares. Ces audits ne modifient ni les modèles
+    risque de fuite dans la validation croisée, classes rares, calibration, résistance au bruit et dérive. Ces audits ne modifient ni les modèles
     déployés ni leur sélection (faite sur la validation croisée standard).</p></div></div>
 
 <div class="grid g4" id="kpis"><div class="card loading">Chargement…</div></div>
@@ -47,6 +47,74 @@
       Brown-Forsythe (Levene centré sur la médiane, robuste à la non-normalité) vérifie la seconde hypothèse. Rejetée ici comme la
       normalité : le choix de tests non paramétriques (Kruskal-Wallis, Mann-Whitney) est confirmé.</div>
     <div id="t_bf"></div>
+  </div>
+</div>
+
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>6 · Calibration des probabilités</h2><span class="badge muted" id="cal_badge"></span></div>
+    <div class="callout"><b>Pourquoi ?</b> Quand le modèle annonce « 95 % attaque », est-ce vrai 95 fois sur 100 ? Plus la courbe suit
+      la diagonale, plus la probabilité affichée est fiable. <b>Brier</b> : erreur quadratique moyenne (0 = parfait) ;
+      <b>ECE</b> : écart moyen entre probabilité annoncée et fréquence observée.</div>
+    <div id="c_cal" class="chart"></div>
+    <div id="cal_text" class="callout"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>7 · Résistance au bruit</h2><span class="badge muted" id="noise_badge"></span></div>
+    <div class="callout"><b>Pourquoi ?</b> Les mesures d'une sonde réelle ne sont jamais exactes. On multiplie chaque feature numérique
+      du test par un bruit gaussien relatif de 1, 5 puis 10 %, sans ré-entraîner (valeurs entières arrondies), et on mesure la perte de F1.</div>
+    <div id="c_noise" class="chart"></div>
+    <div id="noise_text" class="callout"></div>
+  </div>
+</div>
+<div class="card section">
+  <div class="card-head"><h2>8 · Dérive train / test (PSI)</h2><span class="badge muted" id="psi_badge"></span></div>
+  <div class="callout"><b>Pourquoi ?</b> Le PSI compare la distribution de chaque feature entre entraînement et test :
+    &lt; 0,1 stable ; 0,1 à 0,25 à surveiller ; &gt; 0,25 dérive. <b>Limite :</b> le découpage est aléatoire et stratifié, un PSI faible
+    est donc attendu ; il valide le découpage, pas la stabilité sur un autre réseau.</div>
+  <div class="grid g2"><div id="c_psi" class="chart"></div><div id="t_psi"></div></div>
+</div>
+
+<div class="card section">
+  <div class="card-head"><h2>9 · Vecteurs répétés entre entraînement et test</h2><span class="badge warn" id="rep_badge"></span></div>
+  <div class="callout warn"><b>Biais du découpage :</b> les doublons exacts (features + étiquette) sont supprimés <i>avant</i> le découpage.
+    Un vecteur du test déjà présent dans l'entraînement y porte donc toujours une <b>autre</b> étiquette : un modèle qui mémorise se
+    trompe à coup sûr, et un méta-modèle peut apprendre à exploiter ce biais. Le score sur les vecteurs <b>jamais vus</b> est le plus fiable
+    pour comparer les modèles.</div>
+  <div class="grid g2"><div id="c_rep" class="chart"></div><div><div id="t_near"></div><p class="hint">Quasi-doublons : même empreinte après arrondi des features au nombre de chiffres significatifs indiqué. Scores des modèles déployés sur les flux de test <b>sans</b> jumeau.</p></div></div>
+  <div id="rep_text" class="callout"></div>
+</div>
+<div class="card section">
+  <div class="card-head"><h2>10 · Performance par sous-groupe</h2><div class="seg" id="sub_seg"></div></div>
+  <div class="callout"><b>Pourquoi ?</b> Un bon score moyen peut cacher des zones où le modèle échoue. Détecteur binaire déployé, jeu de test,
+    groupes d'au moins <span id="sub_min"></span> flux.</div>
+  <div id="t_sub"></div><div id="sub_text" class="callout"></div>
+</div>
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>11 · Seuil choisi en validation croisée</h2><span class="badge muted" id="oof_badge"></span></div>
+    <div class="callout"><b>Pourquoi ?</b> Choisir le seuil sur le test serait une fuite. Ici il est choisi sur des prédictions
+      <i>out-of-fold</i> de l'entraînement, puis seulement vérifié sur le test.</div>
+    <div id="t_oof"></div><div id="oof_text" class="callout"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>12 · Calibration de tous les modèles</h2><div class="seg" id="cm_seg"><button data-v="full" class="on">Complet</button><button data-v="portable">Portable</button></div></div>
+    <div id="t_cm"></div><h3 style="margin-top:12px">Recalage du modèle déployé (ajusté en validation croisée)</h3><div id="t_recal"></div>
+  </div>
+</div>
+<div class="grid g2 section">
+  <div class="card">
+    <div class="card-head"><h2>13 · Détecteur à base de règles</h2><span class="badge muted" id="rd_badge"></span></div>
+    <div class="callout"><b>Pourquoi ?</b> Les règles Apriori sont-elles seulement descriptives, ou suffisent-elles à détecter ? Une alerte est levée
+      si l'une des règles s'applique. T1, T2, T3 : terciles calculés sur l'entraînement.</div>
+    <div id="t_rd"></div><div id="rd_text" class="callout"></div><details><summary>Règles retenues</summary><div id="t_rules" style="margin-top:8px"></div></details>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>14 · Classifieur hiérarchique et rejet</h2></div>
+    <div class="callout"><b>Hiérarchique :</b> un premier modèle décide « attaque ou non », un second, entraîné sur les attaques seules, nomme la famille.
+      <b>Rejet :</b> le modèle déployé s'abstient quand sa confiance est trop faible, et l'analyste tranche.</div>
+    <div id="t_hier"></div><div id="c_rej" class="chart short"></div>
+    <p class="hint">Part des attaques classées automatiquement, et justesse de leur famille, selon la confiance minimale exigée.</p>
   </div>
 </div>
 {% endblock %}
@@ -140,6 +208,131 @@
   NIDS.table('t_bf', bf.by_category || [], [{ key: 'feature', label: 'Variable' }, { key: 'W', label: 'W', fmt: 1 },
     { key: 'p_bh', label: 'p (BH)', fmt: (v) => (v < 1e-300 ? '< 1e-300' : Number(v).toExponential(1)) },
     { key: 'sd_ratio_max_min', label: 'Écart-type max / min', fmt: 1 }], { maxHeight: '360px' });
+
+  const absent = (id) => { $(id).innerHTML = '<p class="hint">Non calculé : lancez <code>python -m src.run_robustness</code>.</p>'; };
+  const fr = (v, d) => Number(v).toFixed(d).replace('.', ',');
+
+  // 6 · calibration
+  const cal = r.calibration;
+  if (cal) {
+    const c = cal.rows;
+    $('cal_badge').textContent = `modèle : ${cal.model} · Brier ${fr(cal.brier, 4)} · ECE ${fr(cal.ece, 4)}`;
+    NIDS.plot('c_cal', [
+      { x: [0, 1], y: [0, 1], name: 'Calibration parfaite', mode: 'lines', line: { dash: 'dot', color: '#888' }, hoverinfo: 'skip' },
+      { x: c.map((x) => x.mean_predicted), y: c.map((x) => x.observed_rate), name: 'Modèle déployé', mode: 'lines+markers',
+        marker: { color: NIDS.SERIES[0], size: 8 }, line: { color: NIDS.SERIES[0] }, customdata: c.map((x) => x.n),
+        hovertemplate: 'annoncé %{x:.1%}<br>observé %{y:.1%}<br>%{customdata} flux<extra></extra>' },
+    ], { xaxis: { title: 'Probabilité d’attaque annoncée', range: [-0.02, 1.02] }, yaxis: { title: 'Part réelle d’attaques', range: [-0.02, 1.02] },
+         legend: { orientation: 'h', y: 1.12 } });
+    const extreme = c.filter((x) => x.bin_low < 0.05 || x.bin_high > 0.95).reduce((s, x) => s + x.n, 0);
+    $('cal_text').innerHTML = `<b>Lecture :</b> ` + (cal.observed_above_95 === null ? '' :
+      `parmi les ${NIDS.fmt(cal.n_above_95)} flux annoncés à 95 % ou plus, <b>${NIDS.pct(cal.observed_above_95, 2)}</b> sont de vraies attaques. `)
+      + `${NIDS.pct(extreme / cal.n, 1)} des flux sont dans les deux intervalles extrêmes ; les points du milieu reposent sur peu de flux. `
+      + `Brier de référence (toujours prédire la proportion d'attaques) : ${fr(cal.brier_reference, 4)}. `
+      + `Calibration valable pour la proportion d'attaques du jeu de test (${NIDS.pct(cal.prevalence, 1)}), plus élevée que sur un réseau réel.`;
+  } else absent('c_cal');
+
+  // 7 · bruit
+  const nz = r.noise;
+  if (nz) {
+    $('noise_badge').textContent = `${NIDS.fmt(nz.n)} flux · ${nz.repeats} tirages`;
+    const series = [...new Set(nz.rows.map((x) => x.task + '|' + x.key))];
+    NIDS.plot('c_noise', series.map((s, i) => {
+      const d = nz.rows.filter((x) => x.task + '|' + x.key === s);
+      return { x: d.map((x) => x.noise * 100), y: d.map((x) => x.f1_mean), mode: 'lines+markers',
+        name: `${d[0].name} (${d[0].task === 'binary' ? 'bin.' : 'multi'}${d[0].deployed ? ', déployé' : ''})`,
+        error_y: { type: 'data', array: d.map((x) => x.f1_std) }, line: { color: NIDS.SERIES[i], dash: d[0].deployed ? 'solid' : 'dash' } };
+    }), { xaxis: { title: 'Bruit relatif (%)', tickvals: [0, 1, 5, 10] }, yaxis: { title: 'F1 / F1-macro (test)' }, legend: { orientation: 'h', y: -0.25 }, margin: { b: 110 } });
+    const top = Math.max(...nz.levels);
+    $('noise_text').innerHTML = `<b>Perte à ${top * 100} % de bruit :</b> ` + nz.rows.filter((x) => x.noise === top)
+      .map((x) => `${NIDS.esc(x.name)} (${x.task === 'binary' ? 'bin.' : 'multi'}) <b>${fr(x.drop * 100, 2)} pts</b> (${fr(x.drop_continuous * 100, 2)} si seules les features continues sont bruitées)`).join(' · ')
+      + `.<br><b>Lecture :</b> l'écart entre les deux valeurs mesure la dépendance aux valeurs entières exactes `
+      + `(${nz.integer_features.length} features : TTL, tailles, compteurs). Test volontairement sévère : ces champs sont normalement lus sans erreur dans les paquets.`;
+  } else absent('c_noise');
+
+  // 8 · PSI
+  const dr = r.drift;
+  if (dr) {
+    const d = dr.rows.slice(0, 10);
+    $('psi_badge').textContent = `${dr.n_unstable} / ${dr.n_features} features au-dessus de 0,1 · max ${fr(dr.max_psi, 4)}`;
+    NIDS.plot('c_psi', [{ type: 'bar', orientation: 'h', y: d.map((x) => x.feature).reverse(), x: d.map((x) => x.psi).reverse(),
+      marker: { color: NIDS.SERIES[2] } }], { margin: { l: 150 }, xaxis: { title: 'PSI (10 features les moins stables)' } });
+    NIDS.table('t_psi', d, [{ key: 'feature', label: 'Variable' }, { key: 'psi', label: 'PSI', fmt: (v) => fr(v, 5) }, { key: 'level', label: 'Niveau' }]);
+  } else absent('c_psi');
+
+  const pts = (v, d = 2) => (v >= 0 ? '+' : '') + fr(v * 100, d) + ' pt';
+  // 9 · vecteurs répétés
+  const nd = r.near_duplicates;
+  if (nd && nd.models) {
+    $('rep_badge').textContent = `${NIDS.fmt(nd.n_seen)} vecteurs du test déjà vus, ${NIDS.fmt(nd.n_seen_same_label)} avec la même étiquette`;
+    const m = nd.models.slice().reverse();
+    NIDS.plot('c_rep', [['f1_macro_unseen', 'jamais vus', NIDS.SERIES[2]], ['f1_macro_all', 'tout le test', NIDS.SERIES[0]]].map(([k, n, c]) => ({
+      type: 'bar', orientation: 'h', name: n, y: m.map((x) => x.name + (x.deployed ? ' ★' : '')), x: m.map((x) => x[k]), marker: { color: c },
+      hovertemplate: '%{y}<br>F1-macro %{x:.4f}<extra></extra>' })), { barmode: 'group', xaxis: { title: 'F1-macro (★ = déployé)', range: [0, 1] }, margin: { l: 210 } });
+    NIDS.table('t_near', nd.rows, [{ key: 'precision', label: 'Comparaison' }, { key: 'pct_seen', label: 'Déjà vus', fmt: 'pct' },
+      { key: 'f1_binary', label: 'F1 binaire' }, { key: 'f1_macro', label: 'F1-macro' }]);
+    const dep = nd.models.find((x) => x.deployed), top = nd.models[0];
+    const others = nd.models.filter((x) => !x.deployed);
+    if (dep && others.length) {
+      const bAll = Math.max(...others.map((x) => x.f1_macro_all)), bUn = Math.max(...others.map((x) => x.f1_macro_unseen));
+      $('rep_text').innerHTML = `<b>Lecture :</b> sur tout le test, l'écart entre ${NIDS.esc(dep.name)} et le meilleur des autres modèles est de ${pts(dep.f1_macro_all - bAll)} ; `
+        + `sur les vecteurs jamais vus, il est de ${pts(dep.f1_macro_unseen - bUn)}` + (dep.f1_macro_all - bAll > 0.02 && dep.f1_macro_unseen - bUn < 0.01
+          ? ` : <b>son avance vient presque entièrement du biais de découpage</b>, pas d'une meilleure reconnaissance des attaques. Meilleur sur les vecteurs jamais vus : ${NIDS.esc(top.name)}.` : '.');
+    }
+  } else absent('c_rep');
+  // 10 · sous-groupes
+  const sg = r.subgroups;
+  if (sg) {
+    $('sub_min').textContent = sg.min_group;
+    const axes = [...new Set(sg.rows.map((x) => x.axis))];
+    $('sub_seg').innerHTML = axes.map((a, i) => `<button data-v="${NIDS.esc(a)}" class="${i ? '' : 'on'}">${NIDS.esc(a)}</button>`).join('');
+    const draw = (a) => NIDS.table('t_sub', sg.rows.filter((x) => x.axis === a), [{ key: 'group', label: a }, { key: 'n', label: 'Flux' },
+      { key: 'pct_attacks', label: "Part d'attaques", fmt: 'pct' }, { key: 'recall', label: 'Rappel', fmt: 'pct' }, { key: 'precision', label: 'Précision', fmt: 'pct' },
+      { key: 'fpr', label: 'Fausses alertes (FPR)', fmt: 'pct' }, { key: 'attack_type_accuracy', label: 'Famille exacte', fmt: 'pct' }]);
+    NIDS.seg('sub_seg', draw); draw(axes[0]);
+    const w = sg.worst_fpr;
+    $('sub_text').innerHTML = `<b>Point faible :</b> pour ${NIDS.esc(w.axis)} = <b>${NIDS.esc(w.group)}</b>, ${NIDS.pct(w.fpr)} du trafic normal déclenche une fausse alerte `
+      + `(${NIDS.fmt(w.n)} flux, dont ${NIDS.pct(w.pct_attacks)} d'attaques).` + (w.axis.startsWith('TTL') ? ' Le modèle associe presque ce TTL à une attaque : c\'est l\'artefact du banc de test, et la raison d\'être du profil portable.' : '');
+  } else absent('t_sub');
+  // 11 · seuil out-of-fold
+  const oo = r.oof_threshold;
+  if (oo) {
+    $('oof_badge').textContent = `${oo.model} · ${NIDS.fmt(oo.n_oof)} flux out-of-fold`;
+    NIDS.table('t_oof', oo.rows, [{ key: 'rule', label: 'Règle' }, { key: 'threshold', label: 'Seuil', fmt: (v) => fr(v, 2) }, { key: 'cv_f1', label: 'F1 (CV)' },
+      { key: 'test_f1', label: 'F1 (test)' }, { key: 'test_recall', label: 'Rappel (test)', fmt: 'pct' }, { key: 'test_fpr', label: 'FPR (test)', fmt: (v) => NIDS.pct(v, 2) }]);
+    const [d0, d1, d2] = oo.rows;
+    $('oof_text').innerHTML = `<b>Lecture :</b> le seuil optimal en CV (${fr(d1.threshold, 2)}) change le F1 de test de ${pts(d1.test_f1 - d0.test_f1, 3)} : `
+      + (Math.abs(d1.test_f1 - d0.test_f1) < 0.001 ? 'le seuil 0,5 est conservé.' : 'ce gain mérite d\'être discuté.')
+      + (d2.test_recall < 0.5 ? ` Viser moins de 1 % de fausses alertes ferait tomber le rappel à ${NIDS.pct(d2.test_recall)} : ces flux normaux sont indiscernables d'attaques pour ce modèle.` : '');
+  } else absent('t_oof');
+  // 12 · calibration de tous les modèles
+  const cma = r.calibration_models;
+  if (cma) {
+    const draw = (p) => NIDS.table('t_cm', cma.rows.filter((x) => x.profile === p), [{ key: 'name', label: 'Modèle' }, { key: 'brier', label: 'Brier' }, { key: 'ece', label: 'ECE' }],
+      { maxHeight: '260px', rowClass: (x) => x.deployed ? 'best' : '' });
+    NIDS.seg('cm_seg', draw); draw('full');
+    if (cma.recalibration) NIDS.table('t_recal', cma.recalibration, [{ key: 'method', label: 'Recalage' }, { key: 'brier', label: 'Brier', fmt: (v) => fr(v, 5) }, { key: 'ece', label: 'ECE', fmt: (v) => fr(v, 5) }]);
+  } else absent('t_cm');
+  // 13 · règles
+  const rd = r.rule_detector;
+  if (rd) {
+    $('rd_badge').textContent = `${rd.k} règles retenues sur ${NIDS.fmt(rd.n_candidates)}`;
+    NIDS.table('t_rd', rd.rows, [{ key: 'name', label: 'Détecteur' }, { key: 'precision', label: 'Précision' }, { key: 'recall', label: 'Rappel' }, { key: 'f1', label: 'F1' }, { key: 'fpr', label: 'FPR', fmt: (v) => NIDS.pct(v, 2) }]);
+    NIDS.table('t_rules', rd.rules, [{ key: 'rule', label: 'Si… alors attaque' }, { key: 'confidence', label: 'Confiance', fmt: 'pct' }, { key: 'support', label: 'Support', fmt: 'pct' }]);
+    const one = rd.rows[1], best = rd.rows[rd.rows.length - 1];
+    $('rd_text').innerHTML = `<b>Lecture :</b> une seule règle sur le TTL atteint déjà F1 = ${fr(one.f1, 4)}, contre ${fr(best.f1, 4)} pour ${NIDS.esc(best.name)}. `
+      + 'En binaire, UNSW-NB15 est donc presque résolu par un artefact du banc de test : le score élevé ne prouve pas que le modèle détecterait ces attaques sur un autre réseau.';
+  } else absent('t_rd');
+  // 14 · hiérarchique et rejet
+  const hi = r.hierarchical;
+  if (hi) {
+    NIDS.table('t_hier', hi.rows, [{ key: 'name', label: 'Modèle' }, { key: 'cv_mean', label: 'F1-macro (CV)' }, { key: 'cv_std', label: '± écart-type' }, { key: 'test_f1_macro', label: 'F1-macro (test)' }],
+      { rowClass: (x) => x.deployed ? 'best' : '' });
+    const j = hi.reject;
+    NIDS.plot('c_rej', [['coverage_attacks', 'attaques classées automatiquement', 0], ['accuracy_attacks', 'famille exacte parmi celles-ci', 2]].map(([k, n, c]) => ({
+      x: j.map((x) => x.min_confidence), y: j.map((x) => x[k]), name: n, mode: 'lines+markers', line: { color: NIDS.SERIES[c], dash: c ? 'solid' : 'dash' } })),
+      { xaxis: { title: 'Confiance minimale' }, yaxis: { tickformat: '.0%', range: [0, 1.03] } });
+  } else absent('t_hier');
 })();
 </script>
 {% endblock %}
