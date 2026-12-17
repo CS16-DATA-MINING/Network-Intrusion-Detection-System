@@ -24,6 +24,7 @@ from werkzeug.utils import secure_filename
 from src import chatbot as B
 from src import config as C
 from src import db as DB
+from src import openapi, security
 from src import services as S
 
 ALLOWED = {".pcap", ".pcapng", ".cap", ".csv"}
@@ -53,10 +54,11 @@ def create_app() -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
     app.json.ensure_ascii = False
     app.json.sort_keys = False          # conserve l'ordre logique (catégories, modèles)
+    security.init_app(app)
 
     @app.context_processor
     def inject_nav():
-        return {"pages": PAGES, "current": request.endpoint}
+        return {"pages": PAGES, "current": request.endpoint, "api_table": lambda: openapi.table(app)}
 
     def page(endpoint, template, **ctx):
         def view():
@@ -66,6 +68,14 @@ def create_app() -> Flask:
 
     for ep, url, _, _ in PAGES:
         app.add_url_rule(url, ep, page(ep, f"{ep}.html"))
+
+    @app.get("/api/docs")
+    def api_docs():
+        return render_template("api_docs.html", api=openapi.table(app))
+
+    @app.get("/api/openapi.json")
+    def api_openapi():
+        return jsonify(openapi.spec(app))
 
     # -------------------------------------------------------------- statiques
     @app.route("/vendor/plotly.min.js")
@@ -98,8 +108,11 @@ def create_app() -> Flask:
     @app.get("/api/health")
     def health():
         reg = S.registry()
+        from src.integrity import schema_error
         from src.models import LIGHT
-        return jsonify(status="ok" if reg else "models_missing", light_mode=LIGHT,
+        err = schema_error(reg) if reg else None
+        return jsonify(status="models_missing" if not reg else "schema_mismatch" if err else "ok", light_mode=LIGHT,
+                       schema_ok=bool(reg) and err is None, schema_error=err,
                        models=bool(reg), dataset=C.CLEAN_FILE.exists(),
                        unsupervised=(C.ALL_MODELS_DIR / "unsupervised.joblib").exists(),
                        analysis=(C.METRICS_DIR / "analysis.json").exists())
@@ -208,6 +221,20 @@ def create_app() -> Flask:
         except Exception as e:  # noqa: BLE001
             return fail(e)
 
+    @app.post("/api/counterfactual")
+    def api_counterfactual():
+        from src import counterfactual
+        try:
+            body = request.get_json(force=True) or {}
+            vals, thr = body.get("features") or {}, float(body.get("threshold", 0.5))
+            if not 0 < thr < 1:
+                raise ValueError("Le seuil doit être strictement compris entre 0 et 1.")
+            S.validate_flow(vals)
+            return jsonify(S.clean_json(counterfactual.find(vals, body.get("model") or None, body.get("profile", "full"),
+                                                            thr, bool(body.get("exclude_ttl")))))
+        except Exception as e:  # noqa: BLE001
+            return fail(e)
+
     @app.post("/api/pcap")
     def api_pcap():
         try:
@@ -215,6 +242,8 @@ def create_app() -> Flask:
             model = request.form.get("model") or None
             threshold = float(request.form.get("threshold", 0.5))
             ct_mode = request.form.get("ct_mode", "block")
+            extract = {"window": int(request.form.get("window") or 100),
+                       "idle_timeout": float(request.form.get("idle_timeout") or 60)}
             demo = request.form.get("demo")
             if demo:
                 name = secure_filename(demo)
@@ -223,7 +252,7 @@ def create_app() -> Flask:
                     raise FileNotFoundError("PCAP de démonstration introuvable : lancez "
                                             "`python -m src.pcap.generator`.")
                 labels = C.SAMPLE_PCAP_DIR / f"{name}_labels.csv"
-                res = S.analyze_capture(path, path.name, profile, model, threshold, ct_mode, labels)
+                res = S.analyze_capture(path, path.name, profile, model, threshold, ct_mode, labels, **extract)
                 _log_analysis(res, "demo", model)
                 return jsonify(res)
             f = request.files.get("file")
@@ -240,7 +269,7 @@ def create_app() -> Flask:
                     raise ValueError("Le fichier est vide.")
                 if suffix == ".csv":
                     S.check_csv_size(p)
-                res = S.analyze_capture(p, secure_filename(f.filename), profile, model, threshold, ct_mode)
+                res = S.analyze_capture(p, secure_filename(f.filename), profile, model, threshold, ct_mode, **extract)
                 _log_analysis(res, "csv" if suffix == ".csv" else "pcap", model)
                 return jsonify(res)
         except Exception as e:  # noqa: BLE001
@@ -365,6 +394,14 @@ def create_app() -> Flask:
             return jsonify(out)
         except Exception as e:  # noqa: BLE001
             return fail(e)
+
+    @app.post("/api/chat/feedback")
+    def api_chat_feedback():
+        body = request.get_json(silent=True) or {}
+        q = str(body.get("question", "")).strip()
+        if not q or not isinstance(body.get("helpful"), bool):
+            return fail(ValueError("Champs attendus : question (texte) et helpful (booléen)."))
+        return jsonify(id=DB.log_feedback(q, str(body.get("answer", "")), body["helpful"], str(body.get("mode", ""))))
 
     @app.get("/api/chat/info")
     def api_chat_info():

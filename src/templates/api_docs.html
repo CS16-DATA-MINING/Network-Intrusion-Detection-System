@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}API REST{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>API REST</h1>
+  <p>Toutes les réponses sont en JSON (sauf exports CSV). En cas d'erreur : code 4xx et <code>{"error": "message"}</code>.
+    Les routes de prédiction sont limitées en débit (code 429). Description lisible par Swagger, Postman, etc. :
+    <a href="/api/openapi.json">/api/openapi.json</a> (OpenAPI 3.0).</p></div></div>
+<div class="card">
+  <div class="table-wrap" style="max-height:none"><table>
+    <thead><tr><th>Méthode</th><th>Chemin</th><th>Rôle</th><th>Paramètres</th></tr></thead>
+    <tbody>
+    {% for r in api %}
+      <tr><td><span class="badge {{ 'info' if r.method == 'GET' else 'warn' }}">{{ r.method }}</span></td>
+        <td class="mono">{{ r.path }}</td><td style="white-space:normal">{{ r.summary }}</td>
+        <td style="white-space:normal">{% for p in r.params %}<div><code>{{ p.name }}</code> <span class="hint">{{ p.description }}</span></div>{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+</div>
+<div class="card section"><h2>Exemple</h2>
+  <pre class="mono" style="white-space:pre-wrap;margin:0">curl -F demo=demo_unsw_testbed -F profile=portable {{ request.host_url }}api/pcap
+curl -F file=@capture.pcap -F profile=portable {{ request.host_url }}api/pcap</pre></div>
+{% endblock %}

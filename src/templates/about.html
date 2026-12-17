@@ -46,18 +46,10 @@
 <div class="grid g2 section">
   <div class="card">
     <h2>API REST</h2>
-    <div class="table-wrap" style="max-height:none"><table><tbody>
-      <tr><td class="mono">GET /api/health</td><td>État des artefacts</td></tr>
-      <tr><td class="mono">GET /api/model-info</td><td>Meilleurs modèles, features, versions</td></tr>
-      <tr><td class="mono">POST /api/predict</td><td>JSON <code>{"features": {...}, "model": "xgboost", "profile": "full", "threshold": 0.5}</code></td></tr>
-      <tr><td class="mono">POST /api/pcap</td><td>multipart <code>file</code> (.pcap/.pcapng/.csv) + profile, model, threshold, ct_mode</td></tr>
-      <tr><td class="mono">GET /api/pcap/&lt;job&gt;/download</td><td>CSV des tuples + prédictions</td></tr>
-      <tr><td class="mono">POST /api/eda</td><td>Statistiques filtrées du dashboard</td></tr>
-      <tr><td class="mono">GET /api/models?task=&amp;profile=</td><td>Métriques, courbes, résultats de CV</td></tr>
-      <tr><td class="mono">GET /api/quality</td><td>Doublons, étiquettes contradictoires, fuite train/test, valeurs extrêmes</td></tr>
-      <tr><td class="mono">GET /api/csv-template</td><td>Modèle de CSV pour la prédiction par lot</td></tr>
-      <tr><td class="mono">GET /api/history</td><td>Historique SQLite (analyses, prédictions enregistrées)</td></tr>
-      <tr><td class="mono">POST /api/chat</td><td>Assistant : <code>{"message": "...", "page": "eda"}</code></td></tr>
+    <p class="hint">Liste générée à partir des routes réelles. Paramètres détaillés : <a href="/api/docs">documentation de l'API</a>.</p>
+    <div class="table-wrap"><table><tbody>
+      {% for r in api_table() %}<tr><td class="mono">{{ r.method }} {{ r.path }}</td><td style="white-space:normal">{{ r.summary }}</td></tr>
+      {% endfor %}
     </tbody></table></div>
   </div>
   <div class="card">
