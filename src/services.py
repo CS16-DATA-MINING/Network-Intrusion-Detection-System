@@ -473,9 +473,15 @@ JOBS: dict[str, dict] = {}
 
 
 def analyze_capture(path: Path, filename: str, profile: str, model_key: str | None,
-                    threshold: float, ct_mode: str, labels_path: Path | None = None) -> dict:
+                    threshold: float, ct_mode: str, labels_path: Path | None = None,
+                    window: int = 100, idle_timeout: float = 60.0) -> dict:
     from src.models import predict_flows
     from src.pcap import pcap_to_flows
+    from src.triage import add_priority, capture_drift
+    if not 10 <= window <= 1000:
+        raise ValueError("La fenêtre ct_* doit être comprise entre 10 et 1 000 connexions.")
+    if not 1 <= idle_timeout <= 3600:
+        raise ValueError("Le délai d'inactivité doit être compris entre 1 et 3 600 secondes.")
     t0 = time.time()
     suffix = path.suffix.lower()
     if suffix == ".csv":
@@ -486,7 +492,7 @@ def analyze_capture(path: Path, filename: str, profile: str, model_key: str | No
             for c, v in (("srcip", "?"), ("dstip", "?"), ("sport", 0), ("dsport", 0), ("stime", 0), ("ltime", 0)):
                 flows[c] = v
     else:
-        flows = pcap_to_flows(path, ct_mode=ct_mode)
+        flows = pcap_to_flows(path, ct_mode=ct_mode, window=window, idle_timeout=idle_timeout)
         n_packets = flows.attrs.get("n_packets", 0)
     t_ext = time.time() - t0
     if flows.empty:
@@ -498,6 +504,7 @@ def analyze_capture(path: Path, filename: str, profile: str, model_key: str | No
     t1 = time.time()
     pred = predict_flows(flows, model_key=model_key, profile=profile, threshold=threshold)
     t_pred = time.time() - t1
+    pred = add_priority(pred, unsup_models())
     truth = None
     if labels_path is not None and labels_path.exists():
         from src.pcap.generator import match_ground_truth
@@ -539,7 +546,9 @@ def analyze_capture(path: Path, filename: str, profile: str, model_key: str | No
     JOBS[job] = {"pred": pred, "filename": filename, "created": time.time(), "profile": profile}
     for k in sorted(JOBS, key=lambda k: JOBS[k]["created"])[:-8]:      # garde 8 analyses
         JOBS.pop(k, None)
-    return clean_json(capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profile, threshold))
+    out = capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profile, threshold)
+    out["drift"] = capture_drift(flows, profile)
+    return clean_json(out)
 
 
 MAX_FLOWS_RETURNED = 20_000      # au-delà, le tableau est tronqué (le CSV téléchargeable reste complet)
@@ -558,7 +567,8 @@ def capture_summary(job, pred, n_packets, t_ext, t_pred, truth, filename, profil
     t0 = float(pred["stime"].min()) if "stime" in pred and len(pred) else 0
     cols = ["flow_id", "srcip", "sport", "dstip", "dsport", "proto", "service", "state", "dur", "sbytes",
             "dbytes", "spkts", "dpkts", "sttl", "dttl", "proba_attaque", "prediction", "categorie_predite",
-            "confiance_categorie", "categorie_attaque", "proba_categorie_attaque"] + [c for c in ("true_attack_cat",) if c in pred]
+            "confiance_categorie", "categorie_attaque", "proba_categorie_attaque",
+            "score_anomalie", "priorite"] + [c for c in ("true_attack_cat",) if c in pred]
     return {
         "job": job, "filename": filename, "profile": profile, "threshold": threshold,
         "n_packets": n_packets, "n_flows": int(len(pred)), "n_attacks": int(len(att)),
