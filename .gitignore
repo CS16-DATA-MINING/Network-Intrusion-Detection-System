@@ -31,6 +31,11 @@ data/raw/UNSW-NB15_2.csv
 data/raw/UNSW-NB15_3.csv
 data/raw/UNSW-NB15_4.csv
 
+# --- PCAP malware-traffic-analysis.net (vrais malwares : JAMAIS dans Git) ---
+data/raw/mta_pcaps*/
+data/raw/mta_exercises/
+data/raw/real_traffic/
+
 # --- Modèles trop lourds (> 20 Mo, regénérables via scripts/train.py) ---
 models/all/multiclass_full_voting.joblib
 models/all/multiclass_full_extra_trees.joblib
