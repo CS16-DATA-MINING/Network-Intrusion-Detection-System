@@ -1,0 +1,182 @@
+{
+ "created": "2026-12-19",
+ "schema": "894c8c9ff533b82d",
+ "features": [
+  "n_conn",
+  "fail_ratio",
+  "rst_ratio",
+  "span",
+  "conn_dur",
+  "out_bytes",
+  "in_bytes",
+  "out_in_ratio",
+  "out_per_conn",
+  "in_per_conn",
+  "out_cv",
+  "in_cv",
+  "out_pkt_mean",
+  "in_pkt_mean",
+  "gap_median",
+  "gap_cv",
+  "gap_mad",
+  "beat_median",
+  "beat_cv",
+  "first_out",
+  "first_in",
+  "second_out",
+  "second_in",
+  "client_first",
+  "is_udp",
+  "is_tls",
+  "is_http",
+  "is_other",
+  "port_high",
+  "port_mismatch",
+  "dns_resolved",
+  "dom_len",
+  "dom_entropy",
+  "dom_digits",
+  "dom_labels",
+  "dom_hyphens",
+  "dom_common_tld",
+  "dom_rank",
+  "tls_sni",
+  "tls_ciphers",
+  "tls_ext",
+  "tls_alpn",
+  "tls_grease",
+  "cert_seen",
+  "cert_selfsigned",
+  "cert_days",
+  "cert_len",
+  "http_req",
+  "http_post",
+  "http_host_ip",
+  "http_ua",
+  "http_browser",
+  "http_uri_len",
+  "http_uri_entropy",
+  "http_referer",
+  "http_exe",
+  "http_error"
+ ],
+ "models": {
+  "svm": {
+   "name": "SVM (noyau RBF)",
+   "file": "svm.joblib",
+   "params": {
+    "clf__C": 1,
+    "clf__gamma": 0.003
+   },
+   "thresholds": {
+    "balanced": 0.7313512742779302,
+    "strict": 0.740431416900615
+   },
+   "cv_ap": 0.7999288448496441
+  },
+  "knn": {
+   "name": "K-NN",
+   "file": "knn.joblib",
+   "params": {
+    "clf__n_neighbors": 41,
+    "clf__p": 2,
+    "clf__weights": "uniform"
+   },
+   "thresholds": {
+    "balanced": 0.36585365853658536,
+    "strict": 0.7073170731707317
+   },
+   "cv_ap": 0.749011138436086
+  },
+  "xgboost": {
+   "name": "XGBoost",
+   "file": "xgboost.joblib",
+   "params": {
+    "clf__colsample_bytree": 0.43727889929497343,
+    "clf__learning_rate": 0.023878657453070877,
+    "clf__max_depth": 5,
+    "clf__min_child_weight": 3,
+    "clf__n_estimators": 235,
+    "clf__reg_lambda": 12.868629664850145,
+    "clf__subsample": 0.8497416192535173
+   },
+   "thresholds": {
+    "balanced": 0.8867761621475221,
+    "strict": 0.9063703856468204
+   },
+   "cv_ap": 0.823498812262854
+  },
+  "adaboost": {
+   "name": "AdaBoost",
+   "file": "adaboost.joblib",
+   "params": {
+    "clf__estimator__max_depth": 3,
+    "clf__learning_rate": 0.3,
+    "clf__n_estimators": 120
+   },
+   "thresholds": {
+    "balanced": 0.5729929807554652,
+    "strict": 0.5874931964247843
+   },
+   "cv_ap": 0.8416152139002637
+  },
+  "random_forest": {
+   "name": "Random Forest",
+   "file": "random_forest.joblib",
+   "params": {
+    "clf__n_estimators": 200,
+    "clf__min_samples_leaf": 5,
+    "clf__max_features": 0.35,
+    "clf__max_depth": 10
+   },
+   "thresholds": {
+    "balanced": 0.6987587029414023,
+    "strict": 0.9269614650503087
+   },
+   "cv_ap": 0.8057030858500623
+  },
+  "cart_gini": {
+   "name": "Arbre binaire CART (Gini)",
+   "file": "cart_gini.joblib",
+   "params": {
+    "clf__ccp_alpha": 0.0005,
+    "clf__max_depth": 6,
+    "clf__min_samples_leaf": 3
+   },
+   "thresholds": {
+    "balanced": 0.9182503192744972,
+    "strict": 0.9812619427081375
+   },
+   "cv_ap": 0.7613283732115318
+  },
+  "cart_entropy": {
+   "name": "Arbre binaire CART (entropie)",
+   "file": "cart_entropy.joblib",
+   "params": {
+    "clf__ccp_alpha": 0.0005,
+    "clf__max_depth": 6,
+    "clf__min_samples_leaf": 20
+   },
+   "thresholds": {
+    "balanced": 0.8352430541194377,
+    "strict": 0.9807560552798488
+   },
+   "cv_ap": 0.7530077394958956
+  },
+  "cart_small": {
+   "name": "Arbre binaire court (lisible, profondeur ≤ 4)",
+   "file": "cart_small.joblib",
+   "params": {
+    "clf__criterion": "entropy",
+    "clf__max_depth": 4,
+    "clf__min_samples_leaf": 10
+   },
+   "thresholds": {
+    "balanced": 0.8867166230916921,
+    "strict": 0.9778248982178752
+   },
+   "cv_ap": 0.7546360915141195
+  }
+ },
+ "best": "adaboost"
+}
