@@ -249,6 +249,128 @@ des attaques, avec une famille exacte dans {num(r5.accuracy_attacks * 100, 1)} %
     return "".join(out)
 
 
+def mta_exercises_part() -> str:
+    """Exercices MTA avec corrigé : rappel et fausses alertes par flux (python scripts/eval_mta.py)."""
+    mta = J(C.METRICS_DIR / "eval_mta.json")
+    if not mta.get("models"):
+        return ""
+    ex = pd.DataFrame(mta["exercises"])
+    m = pd.DataFrame(mta["models"])
+    m = m[m.key != "zero_r"].copy()
+    m["c2"] = [f"{a}/{b}" for a, b in zip(m.c2_flagged, m.n_exercises, strict=True)]
+    dep = m[m.deployed].set_index("profile")
+    f, p = dep.loc["full"], dep.loc["portable"]
+    best = m.sort_values("f1", ascending=False).iloc[0]
+    low = m[m.fpr <= 0.05]
+    m["name"] = m["name"] + m.deployed.map({True: " (déployé)", False: ""})
+    m["profile"] = m.profile.map({"full": "complet", "portable": "portable"})
+    ex["drift"] = [f"{a}/{b}" for a, b in zip(ex.drift_features, ex.n_features, strict=True)]
+    return f"""<h4>Mesure par flux sur quatre exercices avec corrigé</h4>
+<p>Quatre exercices de 2024 sont publiés avec leur corrigé (machine infectée, serveurs et domaines malveillants). Un flux y est
+<b>malveillant</b> s'il relie la victime à un serveur du corrigé, <b>normal</b> sinon ; les flux vers un domaine seulement suspect
+sont exclus. Le rappel et le taux de fausses alertes deviennent mesurables. Les modèles n'ont pas été modifiés (seuil 0,5).</p>
+{cap("Exercices avec corrigé : flux étiquetés et features en dérive (PSI > 0,25).")}
+{table(ex, {"date": "Date", "malware": "Logiciel malveillant", "n_flows": "Flux", "malicious": "Malveillants", "normal": "Normaux", "drift": "Features en dérive"}, {"n_flows": 0, "malicious": 0, "normal": 0}, small=True)}
+{cap(f"Résultats cumulés sur les quatre exercices ({int(ex.malicious.sum())} flux malveillants, {int(ex.normal.sum())} normaux). C2 : exercices où un flux vers un serveur malveillant est signalé.")}
+{table(m, {"profile": "Profil", "name": "Modèle", "tp": "VP", "fp": "FP", "fn": "FN", "precision": "Précision", "recall": "Rappel", "f1": "F1", "fpr": "FPR", "c2": "C2"}, {"tp": 0, "fp": 0, "fn": 0, "precision": 3, "recall": 3, "f1": 3, "fpr": 3}, highlight=lambda r: bool(r.deployed), small=True)}
+<p><b>Lecture.</b> Le modèle complet déployé ({html.escape(f["name"])}) a un rappel de {pct(f.recall, 1)}. Le modèle portable déployé
+({html.escape(p["name"])}) atteint {pct(p.recall, 1)}, mais signale {pct(p.fpr, 1)} du trafic normal, pour une précision de
+{pct(p.precision, 1)}. Le meilleur F1 ({html.escape(best["name"])}, profil {best.profile}) n'est que de {num(best.f1, 3)}, et aucun
+modèle sous 5 % de fausses alertes ne dépasse {pct(low.recall.max() if len(low) else 0, 1)} de rappel.</p>
+<p><b>Limites.</b> Les flux malveillants sont peu nombreux et très inégalement répartis (de {int(ex.malicious.min())} à
+{int(ex.malicious.max())} par exercice). Trois adresses contactées dans les captures, absentes de notre relevé initial des corrigés,
+ont été ajoutées à la vérité terrain ; une étape d'infection non citée par le corrigé reste comptée comme normale.</p>"""
+
+
+def real_part() -> str:
+    """Modèles appris sur de vraies captures (python -m src.real.train)."""
+    p = C.METRICS_DIR / "real_traffic.json"
+    if not p.exists():
+        return ""
+    r = json.loads(p.read_text(encoding="utf-8"))
+    b, ru, un, tr = r["models"][r["best"]], r["rule"], r["unsw_baseline"], r["used"]
+    views = {"cv": "Validation croisée", "exercises_2025_2026": "2025-2026", "external_2024": "Externe 2024"}
+
+    def cell(x):
+        return f"{x['f1']:.2f} [{x['ci']['f1'][0]:.2f} ; {x['ci']['f1'][1]:.2f}]".replace(".", ",")
+
+    rows = [{"m": m["name"] + (" ★" if k == r["best"] else ""),
+             **{v: cell((m["cv"] if v == "cv" else m["eval"][v])["balanced"]) for v in views},
+             "fpr": m["cv"]["balanced"]["fpr"]} for k, m in sorted(r["models"].items(), key=lambda kv: -kv[1]["cv_ap"])]
+    rows.append({"m": "Règle : domaine peu connu", **{v: cell(ru[v]) for v in views}, "fpr": ru["cv"]["fpr"]})
+    cv, ext = b["cv"]["balanced"], b["eval"]["external_2024"]["balanced"]
+    n = ext["tp"] + ext["fn"]
+    rec = b["eval"]["infections_2024_2026"]["balanced"]
+    return f"""<h3>Extension : modèles entraînés sur trafic réel</h3>
+<p>Nous avons construit un second système, indépendant de UNSW-NB15. L'unité n'est plus le flux mais la <b>conversation</b> entre une
+machine et un serveur externe, par tranches de 30 minutes, décrite par son comportement (régularité, volumes), le DNS, TLS et HTTP.
+L'apprentissage utilise {num(tr['rows'])} conversations de {tr['captures']} captures : utilisateurs sains (Stratosphere / CTU), exercices et infections de 2018 à 2023
+(malware-traffic-analysis.net). Les malwares de 2009 à 2017 ont été écartés car ils dégradaient la validation croisée. Le découpage
+se fait par capture ; le modèle et les seuils sont choisis en validation croisée, sur les exercices où trafic normal et malveillant viennent du même réseau.</p>
+{table(pd.DataFrame(rows), {"m": "Modèle", **{v: "F1 — " + n_ for v, n_ in views.items()}, "fpr": "Fausses alertes (val. croisée)"}, {"fpr": lambda v: pct(v, 1)}, small=True)}
+{cap("F1 par conversation et intervalle à 95 % (rééchantillonnage par capture). ★ : meilleure précision moyenne en validation croisée.")}
+<ul>
+<li><b>Progrès :</b> sur les mêmes {ext['tp'] + ext['fp'] + ext['fn'] + ext['tn']} conversations externes de 2024, le modèle UNSW-NB15 complet trouve {un['full']['tp']} des {n} conversations malveillantes ; le
+profil portable en trouve {un['portable']['tp']}, mais signale à tort {pct(un['portable']['fpr'], 0)} du trafic normal. {html.escape(b['name'])} en trouve {ext['tp']}, avec {pct(ext['fpr'], 1)} de fausses alertes.</li>
+<li><b>Détection partielle :</b> en validation croisée, {html.escape(b['name'])} retrouve {pct(cv['recall'], 0)} des conversations malveillantes et au moins une alerte dans
+{cv['infected_found']} captures infectées sur {cv['infected']}. L'absence d'alerte ne prouve pas qu'une machine est saine.</li>
+<li><b>Infections récentes :</b> sur {rec['tp'] + rec['fn']} conversations malveillantes de 2024 à 2026, jamais vues, il en trouve {rec['tp']} ({pct(rec['recall'], 0)}).</li>
+<li><b>Règle simple :</b> signaler tout domaine peu connu obtient {cell(ru['exercises_2025_2026'])} et {cell(ru['external_2024'])} sur les deux petits tests, au niveau de {html.escape(b['name'])}, mais produit {pct(ru['cv']['fpr'], 0)} de fausses alertes en
+validation croisée, contre {pct(cv['fpr'], 1)}. La popularité du domaine est d'ailleurs la variable la plus importante du modèle.</li>
+<li><b>Limites :</b> tests récents de petite taille, étiquettes tirées de corrigés parfois incomplets ; scans, déni de service et mouvements internes hors périmètre.</li>
+</ul>"""
+
+
+def mta_part() -> str:
+    """Généralisation hors banc de test : PCAP réels de malware-traffic-analysis.net (python scripts/summarize_mta.py)."""
+    df = T("mta_generalisation.csv")
+    if df.empty:
+        return ""
+    years = sorted(df["year"].unique())
+    piv = df.pivot_table(index=["profile", "model"], columns="year", values="flagged_flows").reset_index()
+    piv = piv.sort_values(["profile", years[-1]])
+    piv["profile"] = piv["profile"].map({"full": "complet", "portable": "portable"})
+    dep = df[df["deployed"]]
+    sizes = df.groupby("year")[["n_files", "n_flows"]].first()
+
+    def d(profile, y, col="flagged_flows"):
+        r = dep[(dep.profile == profile) & (dep.year == y)]
+        return r[col].iloc[0] if len(r) else None
+
+    fm = next(iter(dep[dep.profile == "full"]["model"]), "—")
+    pm = next(iter(dep[dep.profile == "portable"]["model"]), "—")
+    corpus = " et ".join(f"{num(int(sizes.loc[y, 'n_files']))} captures de {y} ({num(int(sizes.loc[y, 'n_flows']))} flux)" for y in years)
+    per_year = "; ".join(f"{y} : {pct(d('full', y), 1)} des flux, {pct(d('full', y, 'files_with_alert'), 1)} des captures" for y in years)
+    per_year_p = "; ".join(f"{y} : {pct(d('portable', y), 1)}" for y in years)
+    cols = {"profile": "Profil", "model": "Modèle", **{y: f"% flux signalés {y}" for y in years}}
+    return f"""<h3>Généralisation hors du banc de test : trafic réel</h3>
+<p>Pour éprouver le modèle hors de UNSW-NB15, nous avons extrait, avec notre extracteur PCAP, les flux de {corpus} publiées par
+malware-traffic-analysis.net. Ces captures sont publiées comme des exemples d'infection (exploit kits, rançongiciels,
+chevaux de Troie bancaires…), sans étiquette par flux. Elles contiennent aussi du trafic légitime : le tableau donne donc des taux
+d'alerte, pas des scores de détection. Une capture sans aucune alerte est très probablement un échec, et un taux d'alerte uniforme entre familles signale un détecteur qui ne reconnaît rien.</p>
+<ul>
+<li><b>Profil complet ({html.escape(fm)}, déployé)</b> : quasi muet. {per_year}.</li>
+<li><b>Profil portable ({html.escape(pm)}, déployé)</b> : alerte sur la majorité des flux ({per_year_p}), sans que ces captures permettent de séparer trafic légitime et malveillant.</li>
+<li>Le classement est stable d'une année à l'autre : les modèles les plus performants sur UNSW-NB15 (ensembles, SVM) sont les plus
+muets sur trafic réel. L'explication la plus probable, non démontrée ici, est qu'ils exploitent davantage les régularités propres au banc de test (TTL 254/62 des machines IXIA, tailles
+et durées typiques du générateur). Retirer les variables TTL ne suffit pas à obtenir un détecteur utilisable.</li>
+</ul>
+{table(piv, cols, {y: (lambda v: pct(v, 1)) for y in years}, small=True)}
+{cap("Part des flux signalés comme attaques (seuil 0,5) sur des captures réelles d'infections, par modèle et par année.")}
+{mta_exercises_part()}
+<p><b>Lien avec la thèse source.</b> La thèse de N. Moustafa critique les TTL de KDD99 (126/253 au lieu de 127/254, p. 34) mais
+construit <code>ct_state_ttl</code> (Alg. 3.3, p. 128) sur des valeurs codées en dur (62, 252, 253, 254), présentées comme portant
+« plus de comportement d'attaque ». Ce biais topologique n'y est pas discuté comme limite ; la conclusion (§ 6.3–6.4) reconnaît
+seulement que les méthodes « doivent être testées en environnement réseau réel » et appelle un jeu de données plus réaliste.</p>
+<p><b>Travaux liés.</b> Le constat rejoint la littérature : l'apprentissage en « monde clos » échoue hors du jeu d'entraînement
+(Sommer &amp; Paxson, 2010), les jeux synthétiques contiennent des artefacts exploitables par les modèles (Engelen et al., 2021, pour
+CIC-IDS2017) et les « raccourcis » (<i>spurious correlations</i>) figurent parmi les pièges majeurs de l'apprentissage en sécurité
+(Arp et al., 2022). Les scores ≥ 95 % publiés sur UNSW-NB15 ne valent que pour ce banc de test.</p>
+<p><b>Conséquence.</b> Les scores des sections précédentes mesurent la capacité à reconnaître le trafic du banc UNSW-NB15, non à détecter
+des intrusions sur un réseau réel. Un déploiement exigerait un réentraînement sur du trafic de l'environnement cible (trafic légitime
+local et attaques étiquetées), le pipeline et l'extracteur restant réutilisables tels quels.</p>"""
+
+
 def robustness_section() -> str:
     """Section « Audits de robustesse » (vide si python -m src.run_robustness n'a pas été lancé)."""
     lk, rc, th, lt = rob.get("leakage"), rob.get("rare_classes"), rob.get("threshold_scan"), rob.get("latency")
@@ -768,7 +890,8 @@ sur des modèles « jouets » construits à la volée au lieu d'être ignorée.<
     a(f"""<section><h2>Discussion et limites</h2>
 <ul>
 <li><b>Artefact TTL.</b> Dans le banc de test, les machines attaquantes émettent avec un TTL de 254 ou 62 : <code>sttl</code> est la
-variable la plus discriminante pour des raisons topologiques et non comportementales. Le profil portable quantifie et contourne cette dépendance.</li>
+variable la plus discriminante pour des raisons topologiques et non comportementales. Le profil portable retire ces variables, mais
+les autres portent la même signature du banc de test (voir ci-dessous).</li>
 <li><b>Bruit d'étiquetage.</b> {num(cr.get('conflicting_vectors', 0))} vecteurs identiques portent des étiquettes différentes : le F1-macro
 est structurellement plafonné, quel que soit l'algorithme.</li>
 <li><b>Échantillonnage.</b> La prévalence de l'échantillon (≈ 37 % d'attaques) diffère de celle du jeu complet (12,6 %) : la précision
@@ -776,14 +899,18 @@ en production serait plus faible à seuil égal ; le seuil est réglable.</li>
 <li><b>Features ct_*.</b> Reproduites approximativement par l'extracteur ; les captures de démonstration sont synthétiques.
 Une validation sur les PCAP originaux de UNSW-NB15 (100 Go) constitue la suite naturelle.</li>
 <li><b>Ressources.</b> Machine de 8 Go : réglage de K-NN et SVM sur sous-échantillons, parallélisme limité.</li>
-</ul></section>""")
+</ul>
+{mta_part()}
+{real_part()}</section>""")
     a(f"""<section><h2>Conclusion</h2>
 <p>Nous avons réalisé une chaîne complète de Data Mining appliquée à la détection d'intrusions : données volumineuses
 nettoyées et auditées, analyse exploratoire étayée par des tests statistiques appropriés, quinze classifieurs optimisés en
 validation croisée et comparés statistiquement, sept méthodes de clustering, quatre détecteurs d'anomalies et des règles
 d'association. Le détecteur retenu ({bb.model}) atteint un F1 de {pct(bb.f1)} pour {pct(bb.false_alarm_rate)} de fausses alertes.
 Au-delà du benchmark, la réimplémentation validée de la génération des 47 features UNSW-NB15 à partir de paquets bruts
-rend le modèle réellement utilisable sur des captures, ce que démontre l'application web livrée.</p></section>""")
+permet d'appliquer le modèle à des captures, ce que démontre l'application web livrée. Le test sur des infections réelles
+montre toutefois que les scores obtenus restent propres au banc de test UNSW-NB15 : un déploiement réel passe par un
+réentraînement sur le trafic de l'environnement cible, que la chaîne livrée permet de conduire sans modification.</p></section>""")
     a("""<section><h2 class="nonum">Références</h2><ol class="refs">
 <li>N. Moustafa, J. Slay. UNSW-NB15: a comprehensive data set for network intrusion detection systems. <i>MilCIS</i>, 2015.</li>
 <li>N. Moustafa, J. Slay. The evaluation of network anomaly detection systems: statistical analysis of the UNSW-NB15 data set and the comparison with the KDD99 data set. <i>Information Security Journal</i>, 25(1-3), 2016.</li>
@@ -806,6 +933,10 @@ rend le modèle réellement utilisable sur des captures, ce que démontre l'appl
 <li>H. He, E. A. Garcia. Learning from imbalanced data. <i>IEEE Transactions on Knowledge and Data Engineering</i>, 21(9), 2009.</li>
 <li>G. W. Brier. Verification of forecasts expressed in terms of probability. <i>Monthly Weather Review</i>, 78(1), 1950.</li>
 <li>A. Niculescu-Mizil, R. Caruana. Predicting good probabilities with supervised learning. <i>ICML</i>, 2005.</li>
+<li>R. Sommer, V. Paxson. Outside the closed world: on using machine learning for network intrusion detection. <i>IEEE Symposium on Security and Privacy</i>, 2010.</li>
+<li>G. Engelen, V. Rimmer, W. Joosen. Troubleshooting an intrusion detection dataset: the CICIDS2017 case study. <i>IEEE Security and Privacy Workshops</i>, 2021.</li>
+<li>D. Arp et al. Dos and don'ts of machine learning in computer security. <i>USENIX Security Symposium</i>, 2022.</li>
+<li>B. Duncan. malware-traffic-analysis.net : captures de trafic d'infections réelles (archives 2014–2015).</li>
 </ol></section>""")
     # annexe hyperparamètres
     hp = []
