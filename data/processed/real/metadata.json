@@ -1,0 +1,89 @@
+{
+ "extracted": 84942,
+ "ambiguous_removed": 2278,
+ "silent_removed": 629,
+ "duplicates_removed": 28457,
+ "test_known_servers_removed": 192,
+ "external_known_servers_removed": 0,
+ "train": {
+  "rows": 18213,
+  "malicious": 11042,
+  "captures": 477,
+  "by_source": {
+   "ctu_malware": {
+    "captures": 15,
+    "normal": 0,
+    "malicious": 3424
+   },
+   "ctu_normal": {
+    "captures": 14,
+    "normal": 3344,
+    "malicious": 0
+   },
+   "exercises": {
+    "captures": 40,
+    "normal": 3827,
+    "malicious": 427
+   },
+   "infections": {
+    "captures": 52,
+    "normal": 0,
+    "malicious": 441
+   },
+   "mta_2014": {
+    "captures": 260,
+    "normal": 0,
+    "malicious": 4736
+   },
+   "mta_2015": {
+    "captures": 96,
+    "normal": 0,
+    "malicious": 2014
+   }
+  }
+ },
+ "test": {
+  "rows": 2885,
+  "malicious": 1869,
+  "captures": 104,
+  "by_source": {
+   "ctu_malware": {
+    "captures": 3,
+    "normal": 0,
+    "malicious": 569
+   },
+   "ctu_normal": {
+    "captures": 4,
+    "normal": 471,
+    "malicious": 0
+   },
+   "exercises": {
+    "captures": 6,
+    "normal": 545,
+    "malicious": 32
+   },
+   "infections": {
+    "captures": 17,
+    "normal": 0,
+    "malicious": 69
+   },
+   "mta_2015": {
+    "captures": 74,
+    "normal": 0,
+    "malicious": 1199
+   }
+  }
+ },
+ "external": {
+  "rows": 206,
+  "malicious": 13,
+  "captures": 4,
+  "by_source": {
+   "external_2024": {
+    "captures": 4,
+    "normal": 193,
+    "malicious": 13
+   }
+  }
+ }
+}
