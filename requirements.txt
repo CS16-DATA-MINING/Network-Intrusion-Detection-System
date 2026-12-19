@@ -16,3 +16,6 @@ nbconvert==7.17.2
 ipykernel==7.4.0
 # tests
 pytest==9.2.0
+# trafic réel : zips chiffrés, corrigés en PDF
+pyzipper==0.4.0
+pypdf==7.2.0
