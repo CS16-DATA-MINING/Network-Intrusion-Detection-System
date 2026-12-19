@@ -748,6 +748,82 @@ display(dr.head(10).round(5))
 print(f"PSI maximal {rob['drift']['max_psi']:.4f} ; features au-dessus de 0,1 : {rob['drift']['n_unstable']}/{rob['drift']['n_features']}")
 """),
     md("""
+### 13.7 Vecteurs répétés entre entraînement et test
+Les doublons exacts (features **et** étiquette) sont supprimés avant le découpage : un vecteur du test déjà présent dans
+l'entraînement y porte donc forcément une **autre** étiquette. On compare les modèles multi-classes sur tout le test et sur
+les seuls vecteurs **jamais vus** (mesure la plus fiable), puis l'effet des quasi-doublons (features arrondies).
+"""),
+    code("""
+nd = rob['near_duplicates']
+print(f"{nd['n_seen']:,} vecteurs du test déjà vus en entraînement, dont {nd['n_seen_same_label']} avec la même étiquette")
+display(pd.DataFrame(nd['rows']).round(4))
+rv = pd.DataFrame(nd['models'])
+display(rv[['name', 'deployed', 'f1_macro_all', 'f1_macro_unseen', 'accuracy_seen']].round(4))
+dep, oth = rv[rv.deployed].iloc[0], rv[~rv.deployed]
+print(f"Avance du modèle déployé sur le meilleur autre : tout le test {100 * (dep.f1_macro_all - oth.f1_macro_all.max()):+.2f} pt ; "
+      f"jamais vus {100 * (dep.f1_macro_unseen - oth.f1_macro_unseen.max()):+.2f} pt")
+fig, ax = plt.subplots(figsize=(8, 4.5))
+y = np.arange(len(rv))
+ax.barh(y + 0.2, rv.f1_macro_all, 0.4, label='tout le test', color=V.SERIES[0])
+ax.barh(y - 0.2, rv.f1_macro_unseen, 0.4, label='jamais vus', color=V.SERIES[2])
+ax.set_yticks(y, [n + (' *' if d else '') for n, d in zip(rv.name, rv.deployed)]); ax.invert_yaxis()
+ax.set_xlabel('F1-macro (* = déployé)'); ax.legend(); ax.set_title('Effet des vecteurs répétés (multi-classe)')
+V.save(fig, '03_repeated_vectors'); plt.show()
+"""),
+    md("""
+**Lecture :** sur les vecteurs jamais vus, l'avance du stacking disparaît. Le méta-modèle a appris à exploiter le biais du
+découpage (un vecteur déjà vu a forcément une autre étiquette). La sélection reste celle de la CV, mais le F1-macro de test
+du stacking surestime ce qu'il ferait sur des flux nouveaux.
+
+### 13.8 Seuil choisi en validation croisée et calibration de tous les modèles
+Le seuil est choisi sur des prédictions *out-of-fold* de l'entraînement (jamais sur le test), puis seulement vérifié sur le test.
+"""),
+    code("""
+oo = rob['oof_threshold']
+display(pd.DataFrame(oo['rows']).round(4))
+cm = rob['calibration_models']
+display(pd.DataFrame(cm['rows']).query("profile == 'full'")[['name', 'brier', 'ece', 'deployed']].round(5))
+display(pd.DataFrame(cm['recalibration']).round(5))
+"""),
+    md("""
+### 13.9 Performance par sous-groupe
+Détecteur binaire déployé évalué par protocole, service, état, taille de flux et TTL source (groupes d'au moins 50 flux).
+"""),
+    code("""
+sg = rob['subgroups']; sub = pd.DataFrame(sg['rows'])
+display(sub[['axis', 'group', 'n', 'pct_attacks', 'recall', 'precision', 'fpr', 'attack_type_accuracy']].round(3))
+w = sg['worst_fpr']
+print(f"Pire taux de fausses alertes : {w['axis']} = {w['group']} -> {w['fpr']:.1%} ({w['n']:,} flux)")
+"""),
+    md("""
+### 13.10 Détecteur à base de règles
+Les règles d'association (Apriori) deviennent un détecteur : une alerte si l'une des règles retenues s'applique.
+"""),
+    code("""
+rd = rob['rule_detector']
+display(pd.DataFrame(rd['rows']).round(4))
+display(pd.DataFrame(rd['rules'])[['rule', 'confidence', 'support']].round(4))
+"""),
+    md("""
+**Lecture :** une seule règle sur le TTL (`ct_state_ttl > 0`) atteint déjà presque le F1 des meilleurs modèles : en binaire,
+UNSW-NB15 est presque résolu par un artefact du banc de test (raison d'être du profil portable).
+
+### 13.11 Classifieur hiérarchique et option de rejet
+Étape 1 : attaque ou non ; étape 2 : famille, apprise sur les attaques seules (mêmes plis que la sélection des modèles).
+Option de rejet : le modèle déployé s'abstient sous un seuil de confiance et laisse l'analyste trancher.
+"""),
+    code("""
+hi = rob['hierarchical']
+display(pd.DataFrame(hi['rows']).round(4))
+rj = pd.DataFrame(hi['reject'])
+display(rj.round(3))
+fig, ax = plt.subplots(figsize=(7, 3.8))
+ax.plot(rj.min_confidence, rj.coverage_attacks, marker='o', ls='--', color=V.SERIES[0], label='attaques classées automatiquement')
+ax.plot(rj.min_confidence, rj.accuracy_attacks, marker='o', color=V.SERIES[2], label='famille exacte parmi celles-ci')
+ax.set_xlabel('Confiance minimale'); ax.set_ylim(0, 1.03); ax.legend(); ax.set_title('Option de rejet (multi-classe, test)')
+V.save(fig, '03_reject_option'); plt.show()
+"""),
+    md("""
 ## 14. Conclusion
 
 - Tous les modèles battent largement **Zero-R** (F1 = 0 : il ne détecte aucune attaque).
@@ -757,6 +833,8 @@ print(f"PSI maximal {rob['drift']['max_psi']:.4f} ; features au-dessus de 0,1 : 
   features très corrélées (cf. Spearman).
 - Le **profil portable** perd peu en binaire : l'information n'est pas uniquement dans le TTL.
 - Modèles déployés : `models/binaire/` et `models/multiclasse/` (meilleurs en CV), seuil réglable dans l'application.
+- Limites mises en évidence par les audits (§13.7 à 13.11) : l'avance du stacking sur le test vient du biais de découpage
+  (vecteurs répétés) ; une seule règle TTL atteint presque le F1 binaire ; le TTL 254 concentre les fausses alertes.
 """),
 ]
 
