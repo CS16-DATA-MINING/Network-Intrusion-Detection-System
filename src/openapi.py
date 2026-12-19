@@ -26,6 +26,13 @@ DOCS: dict[tuple[str, str], dict] = {
     ("POST", "/api/predict"): {"s": "Classe un flux (décision, catégorie, SHAP, cluster)", "b": _FLOW},
     ("POST", "/api/counterfactual"): {"s": "Petits changements qui inversent la décision", "b": {
         **_FLOW, "exclude_ttl": {"type": "boolean", "description": "ne pas modifier les TTL"}}},
+    ("GET", "/api/real/results"): {"s": "Trafic réel : données, scores et limites des modèles par conversation"},
+    ("GET", "/api/real/exercises"): {"s": "Trafic réel : exercices de test (vraies infections), jamais utilisés à l'entraînement"},
+    ("POST", "/api/real/exercise"): {"s": "Trafic réel : télécharge le PCAP officiel d'un exercice et compare au corrigé (corps JSON : date, model, mode)"},
+    ("POST", "/api/real/analyze"): {"s": "Trafic réel : analyse une capture par conversation client-serveur", "f": {
+        "file": {"type": "string", "format": "binary", "description": ".pcap, .pcapng, .cap, ou .zip chiffré de malware-traffic-analysis.net"},
+        "model": {"type": "string", "description": "clé du modèle ; vide = meilleur en validation croisée"},
+        "mode": {"type": "string", "enum": ["balanced", "strict"], "default": "balanced", "description": "seuil d'alerte"}}},
     ("GET", "/api/presets"): {"s": "Exemples réels pour le formulaire de prédiction"},
     ("POST", "/api/pcap"): {"s": "Analyse une capture (.pcap, .pcapng) ou un CSV de flux", "f": {
         "file": {"type": "string", "format": "binary", "description": "fichier à analyser"},

@@ -41,6 +41,7 @@ PAGES = [
     ("predict", "/predict", "Prédiction temps réel", "bolt"),
     ("batch", "/batch", "Prédiction par lot", "table"),
     ("pcap", "/pcap", "Analyse PCAP", "radar"),
+    ("real", "/real", "Trafic réel", "globe"),
     ("clustering", "/clustering", "Non supervisé", "cluster"),
     ("rules", "/rules", "Règles d'association", "link"),
     ("extractor", "/extractor", "Génération des tuples", "cpu"),
@@ -272,6 +273,42 @@ def create_app() -> Flask:
                 res = S.analyze_capture(p, secure_filename(f.filename), profile, model, threshold, ct_mode, **extract)
                 _log_analysis(res, "csv" if suffix == ".csv" else "pcap", model)
                 return jsonify(res)
+        except Exception as e:  # noqa: BLE001
+            return fail(e)
+
+    # -------------------------------------------------------------- trafic réel (modèles indépendants d'UNSW-NB15)
+    @app.get("/api/real/results")
+    def api_real_results():
+        from src.real import service
+        return jsonify(S.clean_json(service.results()))
+
+    @app.get("/api/real/exercises")
+    def api_real_exercises():
+        from src.real import service
+        return jsonify(S.clean_json(service.exercises()))
+
+    @app.post("/api/real/exercise")
+    def api_real_exercise():
+        from src.real import service
+        try:
+            b = request.get_json(force=True, silent=True) or {}
+            day = str(b.get("date", ""))
+            return jsonify(S.clean_json(service.analyze(service.official_zip(day), f"{day}-traffic-analysis-exercise.pcap.zip",
+                                                        b.get("model") or None, b.get("mode", "balanced"))))
+        except Exception as e:  # noqa: BLE001
+            return fail(e)
+
+    @app.post("/api/real/analyze")
+    def api_real_analyze():
+        from src.real import service
+        try:
+            f = request.files.get("file")
+            if f is None or not f.filename:
+                raise ValueError("Aucun fichier reçu.")
+            if Path(f.filename).suffix.lower() not in {".pcap", ".pcapng", ".cap", ".zip"}:
+                raise ValueError("Format non supporté : .pcap, .pcapng, .cap ou .zip attendu.")
+            return jsonify(S.clean_json(service.analyze(f.read(), secure_filename(f.filename), request.form.get("model") or None,
+                                                        request.form.get("mode", "balanced"))))
         except Exception as e:  # noqa: BLE001
             return fail(e)
 

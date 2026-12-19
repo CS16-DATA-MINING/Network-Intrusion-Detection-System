@@ -24,6 +24,7 @@ COPY reports/ reports/
 COPY data/interim/unsw_nb15_clean.csv data/interim/unsw_nb15_sample_raw.csv data/interim/
 COPY data/processed/ data/processed/
 COPY data/pcaps/ data/pcaps/
+COPY data/reference/ data/reference/
 
 # data/app : base SQLite de l'historique (volume conseillé) ; la plateforme peut imposer le port via $PORT.
 RUN useradd --create-home nids && mkdir -p data/app && chown -R nids /app
