@@ -167,8 +167,10 @@ secondes des **modèles jouets** au même format (`tests/toy_models.py`) : les t
 | `05_regles_association.ipynb` | Apriori, règles ⇒ classe / catégorie |
 | `06_explicabilite.ipynb` | 5 méthodes d'importance, SHAP global/local, ablation |
 | `07_extraction_pcap.ipynb` | génération des tuples depuis un PCAP, validation des formules, évaluation bout-en-bout |
+| `08_trafic_reel_donnees.ipynb` | trafic réel : sources, étiquettes, contrôle des fuites, variables |
+| `09_trafic_reel_modeles.ipynb` | trafic réel : 8 modèles, évaluation, comparaison avec les modèles UNSW-NB15 |
 
-Les notebooks sont générés par `notebooks/build_notebooks.py` et appellent le code de `src/` (aucune duplication).
+Les notebooks 01 à 07 sont générés par `notebooks/build_notebooks.py`, les 08 et 09 par `notebooks/build_real_notebooks.py` ; ils et appellent le code de `src/` (aucune duplication).
 
 ---
 
@@ -347,6 +349,8 @@ Network-Intrusion-Detection-System/
 │   ├── raw/              # CSV UNSW-NB15 d'origine, lecture seule (externe, non versionné)
 │   ├── interim/          # échantillon stratifié brut + jeu nettoyé
 │   ├── processed/        # train.csv / test.csv + split_metadata.json
+│   ├── processed/real/   # conversations « trafic réel » : train / test / external
+│   ├── reference/        # domaines les plus visités (Tranco, 50 000)
 │   └── pcaps/            # captures de démonstration + vérité terrain par flux
 ├── notebooks/            # 01_eda_and_cleaning → 07_extraction_pcap (+ build_notebooks.py)
 ├── src/
@@ -361,6 +365,7 @@ Network-Intrusion-Detection-System/
 │   ├── predict.py        # point d'entrée de prédiction (CLI)
 │   ├── prepare_data.py · run_analysis.py · run_unsupervised.py · run_robustness.py
 │   ├── pcap/             # reader, flows (Argus), app_layer (Bro), writer, generator
+│   ├── real/             # trafic réel : sessions (extracteur), corpus, build, models, train, service
 │   ├── evaluation/       # statistical_tests, explain (SHAP)
 │   ├── unsupervised/     # clustering (PAM, CLARA, DIANA…), association (Apriori)
 │   ├── templates/ · static/   # interface web
@@ -368,6 +373,7 @@ Network-Intrusion-Detection-System/
 ├── models/
 │   ├── binaire/          # pipeline.joblib + metadata.json (détecteur déployé)
 │   ├── multiclasse/      # pipeline.joblib + metadata.json (catégorie déployée)
+│   ├── real/             # les 8 modèles « trafic réel » + registry.json
 │   └── all/              # les ~15 modèles comparés + registry.json + modèles non supervisés
 ├── reports/
 │   ├── metrics/          # tableaux CSV, curves.json, analysis.json, unsupervised.json
@@ -395,6 +401,7 @@ Network-Intrusion-Detection-System/
 | **Prédiction temps réel** | formulaire des 39 features avec exemples réels, mise à jour instantanée : probabilité, catégorie, explication SHAP et textuelle, cluster, score d'anomalie ; saisie contrôlée (valeurs négatives / non numériques refusées, incohérences signalées) |
 | **Prédiction par lot** | modèle de CSV téléchargeable, import d'un CSV de flux (≤ 200 000 lignes), répartition prédite, observé vs prédit, rappel / F1 / matrice de confusion si la vérité est fournie, export CSV |
 | **Analyse PCAP** | téléversement pcap/pcapng/csv, extraction des 47 features, alertes, chronologie, IP suspectes, détail d'un flux, export CSV, évaluation si vérité terrain |
+| **Trafic réel** | modèles appris sur de vraies captures : analyse d'un PCAP par conversation, machines suspectes, indices observés, résultats et limites |
 | **Non supervisé** | coude, silhouette, comparaison des 7 algorithmes, ACP, dendrogrammes, DBSCAN, GMM, anomalies |
 | **Règles d'association** | règles Apriori filtrables (support, confiance, lift) |
 | **Génération des tuples** | cadre de la thèse, fidélité des formules, dictionnaire des 47 features |
@@ -422,6 +429,13 @@ d'assistance** : il ne donne jamais de verdict sur un flux, la détection reste 
   Analysis / Backdoor) → plafond du F1-macro.
 - **Features `ct_*`** : reproduites approximativement (le CSV publié est un sous-ensemble des enregistrements Argus).
 - **Captures de démonstration synthétiques** ; perspective : valider sur les PCAP originaux (100 Go) et sur CIC-UNSW-NB15.
+- **Trafic réel** : les modèles UNSW-NB15 ne se transposent pas à de vraies captures. Une partie séparée (`src/real/`) apprend sur
+  des captures réelles ; elle produit bien moins de fausses alertes, mais **ne détecte qu'une partie** des conversations malveillantes.
+  ```bash
+  python scripts/download_real_traffic.py   # captures avec de vrais malwares : ne pas les ouvrir ni les versionner
+  python -m src.real.build                  # exercices de 2024 : python scripts/eval_mta.py --exercises-dir data/raw/mta_exercises --download
+  python -m src.real.train                  # reprend où il s'est arrêté ; NIDS_JOBS règle le parallélisme
+  ```
 - Perspectives : apprentissage incrémental, calibration des probabilités, capture en direct.
 
 ### Références

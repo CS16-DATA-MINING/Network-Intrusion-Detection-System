@@ -39,6 +39,14 @@
 - `registry["best"][profile][task]` is chosen on the **CV score**, never on test. `src.models.predict_flows` uses the deployed pipelines by default.
 - Preprocessing is fitted on train only (inside the pipeline, so re-fitted per CV fold). Never fit on test, never re-split.
 
+## Real-traffic part (`src/real/`, independent of UNSW-NB15)
+- Unit = conversation (client, external server, port, proto, 30-min window). `sessions.FEATURES` is the only schema; needs `data/reference/popular_domains.txt.gz`.
+- `scripts/download_real_traffic.py` → `python -m src.real.build` → `python -m src.real.train` (resumable, memo in `data/raw/real_traffic/_train`; delete it after changing grids or features).
+  Outputs: `data/processed/real/`, `models/real/`, `reports/metrics/real_traffic.json`; read by `/real`, notebooks 08–09 (`notebooks/build_real_notebooks.py`) and the report.
+- Training uses `models.TRAIN_SOURCES` only (malware of 2009-2017 excluded: it lowered CV). `infections` rows keep only servers cited by the author.
+- Split by capture/date; model and thresholds chosen on CV over `exercises` rows only, never on test/external. Always report the "unpopular domain" rule next to the models.
+- `data/raw/real_traffic/` and `data/raw/mta_*` hold live malware: never stage, never extract to disk.
+
 ## PCAP extractor (`src/pcap/`)
 - Reimplements the thesis framework (Argus + Bro-IDS + Alg. 3.2–3.9). Output: exactly the 47 non-target `RAW_COLUMNS` in official order.
 - Validated formulas (keep them): `sload=(sbytes-sbytes/spkts)*8/dur`, `smeansz=round(sbytes/spkts)`, `tcprtt=synack+ackdat`, `ct_state_ttl` rules (Alg. 3.3), `is_sm_ips_ports`. `ct_*` are approximate (block-of-100 default, sliding option).

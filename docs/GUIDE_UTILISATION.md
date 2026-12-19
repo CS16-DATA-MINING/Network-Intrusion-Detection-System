@@ -130,6 +130,18 @@ dans `sbytes` doit afficher une erreur de saisie (contrôle des valeurs négativ
 
 ---
 
+### Tester avec de vraies infections (page « Trafic réel »)
+
+1. Lancer `python app.py`, puis ouvrir **Trafic réel** dans le menu.
+2. Choisir un exercice (par exemple `2024-09-04`, le plus léger) et cliquer sur **Télécharger et tester**.
+   L'application récupère le PCAP malveillant original sur malware-traffic-analysis.net, l'analyse et compare au corrigé.
+3. Pour une autre capture, la déposer dans la zone prévue : `.pcap`, `.pcapng`, `.cap`, ou un `.zip` chiffré de
+   malware-traffic-analysis.net, sans le renommer (la date sert à retrouver le mot de passe).
+4. Pour son propre trafic : l'enregistrer quelques minutes avec Wireshark, puis déposer le fichier `.pcapng`.
+
+Les 10 exercices proposés n'ont jamais servi à l'entraînement. Le zip est ouvert en mémoire : rien n'est écrit sur le disque.
+**Ne décompressez pas ces zips vous-même** : ils contiennent de vrais malwares et l'antivirus peut les bloquer.
+
 ## 4. Utilisation en ligne de commande
 
 ```bash
