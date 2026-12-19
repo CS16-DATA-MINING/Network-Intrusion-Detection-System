@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Trafic réel{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>Trafic réel</h1>
+  <p>Modèles entraînés sur de vraies captures, sans aucune donnée UNSW-NB15. Ils ne jugent pas un flux isolé mais une
+    <b>conversation</b> : tous les échanges d'une machine avec un serveur externe, par tranches de 30 minutes.</p></div></div>
+
+<div class="grid g2">
+  <div class="card">
+    <h2>1. Tester avec une vraie infection</h2>
+    <p>Vrai PCAP malveillant, original et complet, que les modèles n'ont jamais vu. Le résultat est comparé au corrigé.</p>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+      <div class="field"><label for="ex">Exercice</label><select id="ex"></select></div>
+      <button class="btn primary" id="run_ex" disabled>Télécharger et tester</button>
+    </div>
+    <p class="hint" id="ex_txt"></p>
+    <h2 style="margin-top:18px">2. Ou analyser une autre capture</h2>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".pcap,.pcapng,.cap,.zip" hidden>
+      <div><b>Déposez un fichier PCAP</b> ou cliquez pour parcourir</div><div class="hint" id="fname">.pcap, .pcapng, .cap, ou .zip chiffré (inutile de le décompresser)</div></label>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
+      <div class="field"><label for="model">Modèle</label><select id="model"></select></div>
+      <div class="field"><label>Seuil d'alerte</label><div class="seg" id="mode"><button data-v="balanced" class="on">Équilibré</button><button data-v="strict">Strict</button></div></div>
+      <button class="btn primary" id="run" disabled>Analyser</button>
+    </div>
+    <p class="hint">Équilibré : meilleur F1 en validation croisée. Strict : au plus 1 % de fausses alertes en validation croisée.</p>
+  </div>
+  <div class="card">
+    <h2>Ce que ces modèles savent faire</h2>
+    <div class="callout warn"><b>À lire avant d'utiliser une alerte.</b> Un résultat sans alerte ne prouve pas qu'une machine est saine :
+      une partie des conversations malveillantes n'est pas détectée. Une alerte est une piste à vérifier, pas un verdict.</div>
+    <ul>
+      <li><b>Analysé :</b> les échanges avec des serveurs externes (TLS, HTTP, autres protocoles TCP et UDP).</li>
+      <li><b>Hors périmètre :</b> trafic interne, requêtes DNS elles-mêmes, attaques venant d'Internet (scans, déni de service).</li>
+      <li><b>Type de menace :</b> machine infectée qui contacte ses serveurs de commande ou de téléchargement.</li>
+    </ul>
+  </div>
+</div>
+<div id="status" class="section"></div>
+<div id="out" class="hidden">
+  <div id="truth" class="section"></div>
+  <div class="grid g4 section" id="kpis"></div>
+  <div class="card section"><div class="card-head"><h2>Machines</h2></div><div id="t_hosts"></div></div>
+  <div class="card section"><div class="card-head"><h2>Conversations, des plus suspectes aux moins suspectes</h2>
+    <label class="hint"><input type="checkbox" id="only"> alertes seulement</label></div>
+    <p class="hint">Les indices sont des faits observés dans la capture, utiles à l'enquête. Ils n'expliquent pas le calcul du modèle.</p>
+    <div id="t_rows"></div></div>
+</div>
+
+<div id="study" class="hidden">
+  <div class="card section">
+    <div class="card-head"><h2>Résultats sur des captures jamais vues</h2><div class="seg" id="view">
+      <button data-v="cv" class="on">Validation croisée</button><button data-v="exercises_2025_2026">2025-2026</button><button data-v="external_2024">Externe 2024</button><button data-v="infections_2024_2026">Infections 2024-2026</button><button data-v="other_sources">Autres sources</button></div></div>
+    <p id="view_txt"></p>
+    <div id="t_models"></div>
+    <div id="c_models" class="chart" style="height:480px"></div>
+  </div>
+  <div class="grid g2 section">
+    <div class="card"><div class="card-head"><h2>Anciens et nouveaux modèles</h2></div>
+      <p>Mêmes conversations, exercices externes de 2024.</p><div id="t_old"></div></div>
+    <div class="card"><div class="card-head"><h2>Variables les plus utiles</h2></div>
+      <p id="imp_txt"></p><div id="c_imp" class="chart" style="height:420px"></div></div>
+  </div>
+  <div class="card section"><h2>Données et limites</h2><div id="limits"></div></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id), E = NIDS.esc, P = (x, d = 1) => NIDS.pct(x, d);
+  const two = (x) => Number(x).toFixed(2).replace('.', ',');
+  let file = null, R = null, S = {};
+  const mode = NIDS.seg('mode', () => {});
+  const setFile = (f) => { file = f; $('fname').textContent = f ? f.name : ''; $('run').disabled = !f; };
+  $('file').addEventListener('change', (e) => setFile(e.target.files[0]));
+  ['dragover', 'dragenter'].forEach((n) => $('drop').addEventListener(n, (e) => { e.preventDefault(); $('drop').classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((n) => $('drop').addEventListener(n, () => $('drop').classList.remove('over')));
+  $('drop').addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]); });
+
+  const busy = (b) => { $('run').disabled = b || !file; $('run_ex').disabled = b || !$('ex').value; };
+  async function send(text, call) {
+    busy(true); $('out').classList.add('hidden');
+    $('status').innerHTML = `<div class="loading">${text}</div>`;
+    try {
+      const r = await call();
+      R = await r.json();
+      if (!r.ok) throw new Error(R.error || r.statusText);
+      $('status').innerHTML = ''; show();
+    } catch (e) { NIDS.showError('status', e); }
+    finally { busy(false); }
+  }
+  $('run_ex').addEventListener('click', () => send('Téléchargement de la capture officielle, puis analyse…', () => fetch('/api/real/exercise', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: $('ex').value, model: $('model').value, mode: mode() || 'balanced' }) })));
+  $('run').addEventListener('click', () => {
+    const fd = new FormData();
+    fd.append('file', file); fd.append('model', $('model').value); fd.append('mode', mode() || 'balanced');
+    send('Reconstitution des conversations…', () => fetch('/api/real/analyze', { method: 'POST', body: fd }));
+  });
+  NIDS.get('/api/real/exercises').then((l) => {
+    $('ex').innerHTML = l.map((e) => `<option value="${E(e.date)}">${E(e.date)} (${e.malicious} conversations malveillantes sur ${e.conversations})</option>`).join('');
+    const info = () => { const e = l.find((x) => x.date === $('ex').value); if (e) $('ex_txt').innerHTML = `Source : <a href="${E(e.page)}" target="_blank" rel="noopener">malware-traffic-analysis.net</a>. Le fichier reste en mémoire : aucun malware n'est écrit sur le disque ni exécuté. Sans Internet, déposez le zip ci-dessous.`; };
+    $('ex').addEventListener('change', info); info(); busy(false);
+  }).catch(() => { $('ex_txt').textContent = 'Liste des exercices indisponible.'; });
+  $('only').addEventListener('change', () => R && rows());
+
+  function show() {
+    $('out').classList.remove('hidden');
+    const t = R.truth;
+    $('truth').innerHTML = t ? `<div class="callout"><b>Comparaison avec le corrigé de l'exercice du ${E(t.exercise)}</b> :
+      ${t.tp} conversations malveillantes trouvées sur ${t.tp + t.fn}, et ${t.fp} fausse(s) alerte(s) sur ${t.fp + t.tn} conversations normales.</div>` : '';
+    $('kpis').innerHTML = [['Conversations', NIDS.fmt(R.n), R.filename], ['Alertes', NIDS.fmt(R.n_alerts), P(R.n_alerts / R.n) + ' des conversations'],
+      ['Machines avec alerte', `${R.n_clients_alert} / ${R.n_clients}`, R.model_name], ['Temps', NIDS.fmt(R.extraction_s + R.prediction_s, 1) + ' s', 'extraction et prédiction']]
+      .map(([l, v, s]) => `<div class="card kpi"><span class="label">${l}</span><span class="value">${v}</span><span class="sub">${E(s)}</span></div>`).join('');
+    NIDS.table('t_hosts', R.hosts, [{ key: 'srcip', label: 'Machine' }, { key: 'alerts', label: 'Alertes' }, { key: 'conversations', label: 'Conversations' },
+      { key: 'servers', label: 'Serveurs' }, { key: 'score', label: 'Score max.', fmt: two }], { maxHeight: '260px', rowClass: (x) => x.alerts ? 'attack' : '' });
+    rows();
+  }
+  function rows() {
+    const d = $('only').checked ? R.rows.filter((x) => x.alert) : R.rows;
+    NIDS.table('t_rows', d, [{ key: 'score', label: 'Score', fmt: two }, { key: 'client', label: 'Machine' },
+      ...(R.truth ? [{ key: 'truth', label: 'Corrigé', html: (x) => x.truth === null ? 'non étiqueté' : x.truth ? '<b>malveillant</b>' : 'normal' }] : []),
+      { key: 'server', label: 'Serveur', html: (x) => `${E(x.domain || x.server)}${x.domain ? `<br><span class="hint">${E(x.server)}</span>` : ''}` },
+      { key: 'port', label: 'Port', fmt: (v, x) => `${v}/${E(x.proto)}` }, { key: 'app', label: 'Protocole' }, { key: 'n_conn', label: 'Connexions' },
+      { key: 'out_bytes', label: 'Octets envoyés' }, { key: 'in_bytes', label: 'Octets reçus' },
+      { key: 'clues', label: 'Indices observés', html: (x) => x.clues.map(E).join('<br>') || '—' }],
+      { maxHeight: '560px', limit: 1000, rowClass: (x) => x.alert ? 'attack' : '' });
+  }
+
+  try { S = await NIDS.get('/api/real/results'); } catch (e) { return NIDS.showError('status', e); }
+  if (!S.models || !S.available.length) { $('status').innerHTML = '<div class="card">Modèles absents : lancez <code>python -m src.real.build</code> puis <code>python -m src.real.train</code>.</div>'; return; }
+  $('study').classList.remove('hidden');
+  $('model').innerHTML = S.available.map((k) => `<option value="${k}" ${k === S.best ? 'selected' : ''}>${E(S.models[k].name)}${k === S.best ? ' (retenu en validation croisée)' : ''}</option>`).join('');
+
+  const TXT = {
+    cv: (x) => `<b>${x.captures} exercices d'entreprise</b> de 2018 à 2022. Chaque capture est notée par un modèle qui ne l'a pas apprise. Le modèle ★ est choisi ici, sur la précision moyenne, qui ne dépend pas du seuil.`,
+    exercises_2025_2026: (x) => `<b>${x.captures} exercices de 2025 et 2026</b>, plus récents que tout l'entraînement. Petit échantillon (${x.tp + x.fn} conversations malveillantes) : regardez les intervalles.`,
+    external_2024: (x) => `<b>${x.captures} exercices de 2024</b> étiquetés à la main. Très petit échantillon (${x.tp + x.fn} conversations malveillantes).`,
+    infections_2024_2026: (x) => `<b>${x.captures} jours d'infections récentes</b>, ${x.tp + x.fn} conversations toutes malveillantes. Seul le rappel est informatif : sans trafic normal, précision et fausses alertes ne veulent rien dire ici.`,
+    other_sources: (x) => `<b>${x.captures} captures</b> : malwares de 2015 à 2018, époque absente de l'entraînement, et utilisateurs sains de 2017-2018. Trafic normal et infections viennent de réseaux différents, ce qui rend ce test plus facile.`,
+  };
+  function view(v) {
+    const get = (m) => (v === 'cv' ? m.cv : m.eval[v]).balanced;
+    const d = Object.entries(S.models).map(([k, m]) => ({ key: k, name: m.name, ...get(m) })).sort((a, b) => b.f1 - a.f1);
+    const rule = { key: 'rule', name: 'Règle simple : domaine peu connu', ...S.rule[v] };
+    $('view_txt').innerHTML = TXT[v](d[0]);
+    const all = [...d, rule];
+    NIDS.table('t_models', all, [{ key: 'name', label: 'Modèle', html: (x) => E(x.name) + (x.key === S.best ? ' ★' : '') },
+      { key: 'f1', label: 'F1', fmt: two }, { key: 'ci', label: 'Intervalle 95 %', fmt: (c) => `${two(c.f1[0])} – ${two(c.f1[1])}` },
+      { key: 'precision', label: 'Précision', fmt: 'pct' }, { key: 'recall', label: 'Rappel', fmt: 'pct' }, { key: 'fpr', label: 'Fausses alertes', fmt: 'pct' },
+      { key: 'infected_found', label: 'Captures infectées repérées', fmt: (n, x) => `${n} / ${x.infected}` }], { rowClass: (x) => x.key === S.best ? 'best' : '' });
+    const r = all.slice().reverse();
+    NIDS.plot('c_models', [['recall', 'Rappel', 0], ['precision', 'Précision', 1]].map(([k, n, i]) => ({ type: 'bar', orientation: 'h', name: n,
+      y: r.map((x) => x.name), x: r.map((x) => x[k]), marker: { color: NIDS.SERIES[i] }, hovertemplate: '%{y}<br>%{x:.1%}<extra></extra>' })),
+      { barmode: 'group', height: 480, margin: { l: 280 }, xaxis: { range: [0, 1], tickformat: '.0%' } });
+  }
+  NIDS.seg('view', view); view('cv');
+
+  const old = S.unsw_baseline, nw = S.models;
+  const line = (n, x) => ({ name: n, found: `${x.tp} / ${x.tp + x.fn}`, fpr: x.fpr });
+  NIDS.table('t_old', [line(`UNSW-NB15 complet : ${old.full.name}`, old.full), line(`UNSW-NB15 portable : ${old.portable.name}`, old.portable),
+    ...[...new Set([S.best, 'xgboost', 'random_forest'])].map((k) => line(`Trafic réel : ${nw[k].name}`, nw[k].eval.external_2024.balanced))],
+    [{ key: 'name', label: 'Modèle' }, { key: 'found', label: 'Trouvées' }, { key: 'fpr', label: 'Fausses alertes', fmt: 'pct' }]);
+
+  const im = S.importance.slice(0, 12).reverse();
+  $('imp_txt').textContent = `Perte de précision moyenne de ${nw[S.best].name} quand on mélange la variable, sur des captures non apprises.`;
+  NIDS.plot('c_imp', [{ type: 'bar', orientation: 'h', y: im.map((x) => S.descriptions[x.feature] || x.feature), x: im.map((x) => x.drop), marker: { color: NIDS.SERIES[2] },
+    hovertemplate: '%{y}<br>%{x:.3f}<extra></extra>' }], { height: 420, margin: { l: 290 } });
+
+  const b = nw[S.best], cv = b.cv.balanced, rl = S.rule;
+  $('limits').innerHTML = `<ul>
+    <li><b>Entraînement :</b> ${NIDS.fmt(S.used.rows)} conversations de ${S.used.captures} captures : utilisateurs sains (Stratosphere / CTU), exercices et infections de 2018 à 2023 (malware-traffic-analysis.net). Les malwares plus anciens ont été écartés : ils dégradaient la validation croisée.</li>
+    <li><b>Détection partielle :</b> en validation croisée, ${E(b.name)} retrouve ${P(cv.recall, 0)} des conversations malveillantes et ${cv.infected_found} captures infectées sur ${cv.infected}.</li>
+    <li><b>La popularité du domaine pèse lourd.</b> Sur les deux petits tests d'exercices, la règle simple « domaine peu connu » obtient un F1 de ${two(rl.exercises_2025_2026.f1)} et ${two(rl.external_2024.f1)}, contre ${two(b.eval.exercises_2025_2026.balanced.f1)} et ${two(b.eval.external_2024.balanced.f1)} pour ${E(b.name)}.
+      En revanche, elle signale à tort ${P(rl.cv.fpr, 0)} du trafic normal en validation croisée, contre ${P(cv.fpr)} pour le modèle.</li>
+    <li><b>Étiquettes imparfaites :</b> elles viennent des corrigés publiés, qui ne citent pas toujours tous les serveurs malveillants. Certaines fausses alertes peuvent donc être de vraies détections.</li>
+    <li><b>Choix du modèle :</b> ★ est retenu sur la validation croisée. Un autre modèle peut être meilleur sur un petit test ; le choisir pour cette raison fausserait l'évaluation.</li>
+  </ul>`;
+})();
+</script>
+{% endblock %}
