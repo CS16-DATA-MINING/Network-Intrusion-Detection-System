@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 from collections.abc import Iterator
+from contextlib import nullcontext
 
 # Noms de protocoles au format Argus / UNSW-NB15
 PROTO_NAMES = {
@@ -143,9 +144,9 @@ def _iter_pcapng(f: BinaryIO, head: bytes) -> Iterator[tuple[float, int, int, by
                 yield ((th << 32) | tl) * res, orig, lt, body[20:20 + cap]
 
 
-def iter_frames(path: str | Path) -> Iterator[tuple[float, int, int, bytes]]:
-    """Itère (timestamp, wirelen, linktype, trame) sur un fichier pcap/pcapng."""
-    with open(path, "rb") as f:
+def iter_frames(path: str | Path | BinaryIO) -> Iterator[tuple[float, int, int, bytes]]:
+    """Itère (timestamp, wirelen, linktype, trame) sur un fichier pcap/pcapng (chemin ou flux binaire déjà ouvert)."""
+    with (nullcontext(path) if hasattr(path, "read") else open(path, "rb")) as f:
         head = f.read(4)
         if len(head) < 4:
             raise PcapFormatError("Fichier vide ou trop court pour être un PCAP")
@@ -273,7 +274,7 @@ def decode_frame(ts: float, wirelen: int, linktype: int, frame: bytes) -> Packet
     return None
 
 
-def read_packets(path: str | Path, max_packets: int | None = None) -> Iterator[Packet]:
+def read_packets(path: str | Path | BinaryIO, max_packets: int | None = None) -> Iterator[Packet]:
     """Itère sur les paquets décodés d'un fichier de capture."""
     n = 0
     ports: dict[tuple, tuple[int, int]] = {}
